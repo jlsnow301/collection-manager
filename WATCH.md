@@ -53,3 +53,5 @@ The NuGet Harmony 2.3.3 runtime cannot patch methods with locals on .NET 10: its
 Detached windows must remain above the input-absorbing addon page after it regains focus. Keep the details at the normal dialog layer and move the owner to `GameUI` while details are open. Geometry probes should allow subpixel rounding at the desktop edges.
 
 When widening the Addons transpiler’s replacement range, keep `instructions.ToList()` before locating or replacing the native blocks. Dropping it leaves the instruction list undefined.
+
+Creating a Windows directory symlink returned `EPERM`. The existing `.claude/skills/ponytail-audit` link is a directory junction; use junctions for local skill links without elevation. Git traverses junctions as directories, so publish relative Git symlinks rather than copies of the skill files.
