@@ -41,3 +41,15 @@ The installed 1.7 search widget is `RimWorld.QuickSearchWidget`, not `Verse.Quic
 PowerShell display probes can return no text when `exit 0` runs before the formatter flushes. Emit explicit strings for screen bounds and process counts.
 
 With `-savedatafolder`, Waylith can still write `Player.log` under the default profile’s `Logs/` directory. Pass an explicit `-logFile` for isolated smoke runs.
+
+Waylith declares `SteamUtility` in `Verse`, not `Verse.Steam`; use `Verse.SteamUtility` when decompiling Workshop link behavior.
+
+A C# primary constructor parameter is not an instance member. Expose the native page through an explicit member before accessing it from the nested details window.
+
+For offline UI geometry checks, reference the installed `UnityStubs.dll`; Waylith defines `UnityEngine.Rect` there and does not ship `UnityEngine.CoreModule.dll`.
+
+The NuGet Harmony 2.3.3 runtime cannot patch methods with locals on .NET 10: its MonoMod backend tries to instantiate abstract `LocalBuilder`. The project excludes that runtime asset; use a .NET 10-compatible Harmony build for offline patch smoke tests.
+
+Detached windows must remain above the input-absorbing addon page after it regains focus. Keep the details at the normal dialog layer and move the owner to `GameUI` while details are open. Geometry probes should allow subpixel rounding at the desktop edges.
+
+When widening the Addons transpiler’s replacement range, keep `instructions.ToList()` before locating or replacing the native blocks. Dropping it leaves the instruction list undefined.

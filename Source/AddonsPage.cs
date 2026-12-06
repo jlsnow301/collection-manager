@@ -5,6 +5,7 @@ using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using RimWorld;
+using Steamworks;
 using UnityEngine;
 using Verse;
 
@@ -32,9 +33,13 @@ internal sealed class AddonsPage(Page_ModsConfig page)
     private static readonly Action<Page_ModsConfig, Rect> BottomButtons = Bind<Action<Page_ModsConfig, Rect>>("DoBottomButtons", [typeof(Rect)]);
     private static readonly Action<Page_ModsConfig, Rect, ModMetaData> ModInfo = Bind<Action<Page_ModsConfig, Rect, ModMetaData>>("DoModInfo");
     private static readonly Action<Page_ModsConfig, ModMetaData> Disable = Bind<Action<Page_ModsConfig, ModMetaData>>("TrySetModInactive");
+    private static readonly Action<Page_ModsConfig, List<ModMetaData>> SelectUp = Bind<Action<Page_ModsConfig, List<ModMetaData>>>("OnUpKey");
+    private static readonly Action<Page_ModsConfig, List<ModMetaData>> SelectDown = Bind<Action<Page_ModsConfig, List<ModMetaData>>>("OnDownKey");
     private static readonly Color DividerColor = new(0.35f, 0.39f, 0.45f);
     private static readonly Action<int, int> NoReorder = static (_, _) => { };
     private readonly CollectionPane collections = new();
+    private ModDetails details;
+    private Page_ModsConfig NativePage => page;
     private readonly Action<int, int> reorder = Bind<Action<int, int>>("onReorderedAction", page);
     private readonly Action<int, int, int, int> moveBetween = Bind<Action<int, int, int, int>>("onMultiReorderedAction", page);
     private readonly List<int> groups = [-1, -1];
@@ -47,6 +52,8 @@ internal sealed class AddonsPage(Page_ModsConfig page)
     private float dragOffset;
     private bool managingCollections;
     private bool restoreCloseX;
+    private bool? emptyKeyboardPane;
+    private bool KeyboardPaneEnabled => emptyKeyboardPane ?? Selection(page)?.Active ?? true;
 
     private static AccessTools.FieldRef<Page_ModsConfig, T> Field<T>(string name) => AccessTools.FieldRefAccess<Page_ModsConfig, T>(name);
     private static T Bind<T>(string name, Type[] parameters = null) where T : Delegate =>
@@ -58,7 +65,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
 
     private void Draw(Rect rect)
     {
-        const float header = 50;
+        const float header = 69;
         const float nativeButtonsWidth = 508;
         const float saveWidth = 200;
         const float buttonHeight = 30;
@@ -91,22 +98,26 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         if (Widgets.ButtonText(new Rect(rect.width - 176, 1, 146, 29), review, active: profile.Changes.Count != 0))
             CollectionsIntegration.OpenChanges(profile, collections.Selected);
         Widgets.DrawLineHorizontal(0, 39, rect.width, DividerColor);
+        Widgets.Label(new Rect(0, 43, rect.width, 23), "↑/↓ Select   ←/→ Switch list   Space Enable/disable   Enter Details");
 
-        if (collections.Draw(new Rect(0, header, collectionWidth, paneHeight), profile, query))
+        if (collections.Draw(new Rect(0, header, collectionWidth, paneHeight), profile, query, this))
         {
+            details?.Close(doCloseSound: false);
             managingCollections = true;
             restoreCloseX = page.doCloseX;
             page.doCloseX = false;
         }
-        Widgets.Label(new Rect(disabledX, header, disabledWidth, 24), "Disabled".Translate());
+        var (enabled, disabled) = ModLists(page);
+        HandleListKeys(search, enabled, disabled);
+        var keyboardPaneEnabled = KeyboardPaneEnabled;
+        DrawListHeading(new Rect(disabledX, header, disabledWidth, 24), "Disabled".Translate(), !keyboardPaneEnabled);
         DrawDisabledCollectionPicker(new Rect(disabledX, header + 27, disabledWidth, 27), profile);
-        Widgets.Label(new Rect(enabledX, header, enabledWidth, 24), "Enabled".Translate());
+        DrawListHeading(new Rect(enabledX, header, enabledWidth, 24), "Enabled".Translate(), keyboardPaneEnabled);
         Widgets.Label(new Rect(enabledX, header + 27, enabledWidth, 26), "Load order · drag to reorder");
 
-        var (enabled, disabled) = ModLists(page);
         const float listTop = header + 57;
         var listHeight = paneHeight + header - listTop - 38;
-        ModList(page, new Rect(disabledX, listTop, disabledWidth, listHeight), disabled,
+        ModList(page, new Rect(disabledX, listTop, disabledWidth, listHeight + 38), disabled,
             ref DisabledScroll(page), ref DisabledGroup(page), NoReorder);
         if (disabledCollection != null && disabled.Count == 0)
             Widgets.Label(new Rect(disabledX, listTop + 8, disabledWidth, 44),
@@ -117,22 +128,92 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         groups[1] = DisabledGroup(page);
         ReorderableWidget.NewMultiGroup(groups, moveBetween);
 
-        var selection = Selection(page);
-        if (Widgets.ButtonText(new Rect(disabledX, listTop + listHeight + 6, disabledWidth, 28), "Selected mod details", active: selection != null))
-            Find.WindowStack.Add(new ModDetails(page));
         if (Widgets.ButtonText(new Rect(enabledX, listTop + listHeight + 6, enabledWidth, 28), "ResolveModOrder".Translate()))
         {
             ModsConfig.TrySortMods();
             ListsDirty(page) = true;
         }
         Widgets.DrawLineHorizontal(0, footerY - 7, rect.width, DividerColor);
-        BottomButtons(page, new Rect(0, footerY, nativeButtonsWidth, buttonHeight));
+        BottomButtons(page, new Rect(0, footerY, Math.Min(rect.width, nativeButtonsWidth), buttonHeight));
         if (Widgets.ButtonText(new Rect(rect.width - saveWidth, rect.height - buttonHeight, saveWidth, buttonHeight), "SaveModChanges".Translate()))
         {
             SaveChanges(page) = true;
             page.Close();
         }
     }
+
+    private static void DrawListHeading(Rect rect, string label, bool focused)
+    {
+        if (focused)
+            Widgets.DrawHighlightSelected(rect);
+        rect.xMin += 4;
+        Widgets.Label(rect, label);
+    }
+
+    private void HandleListKeys(QuickSearchWidget search, List<ModMetaData> enabled, List<ModMetaData> disabled)
+    {
+        var input = Event.current;
+        if (input.type != EventType.KeyDown || input.control || input.alt || input.command ||
+            search.CurrentlyFocused() || !Find.WindowStack.CurrentWindowGetsInput || ReorderableWidget.Dragging)
+            return;
+
+        var key = input.keyCode;
+        var vertical = key is KeyCode.UpArrow or KeyCode.DownArrow;
+        if ((!vertical && input.shift) || key is not (KeyCode.UpArrow or KeyCode.DownArrow or KeyCode.LeftArrow or
+            KeyCode.RightArrow or KeyCode.Space or KeyCode.Return or KeyCode.KeypadEnter) ||
+            Find.WindowStack.WindowOfType<FloatMenu>() != null)
+            return;
+
+        input.Use();
+        var enabledPane = key switch
+        {
+            KeyCode.LeftArrow => false,
+            KeyCode.RightArrow => true,
+            _ => KeyboardPaneEnabled
+        };
+        var mods = enabledPane ? enabled : disabled;
+        var selected = Selection(page);
+        var index = selected != null && SelectedMods(page).Contains(selected) ? mods.IndexOf(selected) : -1;
+        var target = KeyboardTargetIndex(key, index, mods.Count);
+        if (target < 0)
+        {
+            if (mods.Count == 0 && key is KeyCode.LeftArrow or KeyCode.RightArrow)
+                emptyKeyboardPane = enabledPane;
+            return;
+        }
+
+        if (key == KeyCode.Space)
+        {
+            SetModEnabled(page, mods[target], !enabledPane);
+            return;
+        }
+        if (key is KeyCode.Return or KeyCode.KeypadEnter)
+        {
+            ShowDetails();
+            return;
+        }
+
+        emptyKeyboardPane = null;
+        if (target != index)
+        {
+            if (input.shift && index >= 0)
+            {
+                SelectedIndex(page) = index;
+                (key == KeyCode.UpArrow ? SelectUp : SelectDown)(page, mods);
+            }
+            else
+                page.SelectMod(mods[target]);
+        }
+        details?.SetItem(0, null, true);
+    }
+
+    private static int KeyboardTargetIndex(KeyCode key, int index, int count) => count == 0 ? -1 : key switch
+    {
+        KeyCode.UpArrow => index < 0 ? count - 1 : Math.Max(0, index - 1),
+        KeyCode.DownArrow => Math.Min(count - 1, index + 1),
+        KeyCode.LeftArrow or KeyCode.RightArrow => Math.Max(0, index),
+        _ => index
+    };
 
     private void BackToAddons()
     {
@@ -243,22 +324,154 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         TooltipHandler.TipRegion(handle, "Drag to resize panes");
     }
 
-    private sealed class ModDetails(Page_ModsConfig page) : Window
+    internal void DrawCollectionModActions(Rect rect, WorkshopMember member, ModMetaData installed)
     {
-        public override Vector2 InitialSize => new(Math.Min(700, UI.screenWidth - 24), Math.Min(690, UI.screenHeight - 24));
-
-        public override void PreOpen()
+        if (IsContextClick(rect))
+            ShowRowMenu(member.Id);
+        if (!Widgets.ButtonInvisible(rect))
+            return;
+        if (installed == null)
+            ShowDetails(member.Id, member.Title, member.Available);
+        else
         {
+            emptyKeyboardPane = null;
+            if (Selection(page) != installed)
+                page.SelectMod(installed);
+            ShowDetails();
+        }
+    }
+
+    private void ShowDetails(ulong workshopId = 0, string title = null, bool available = true)
+    {
+        if (details != null)
+        {
+            details.SetItem(workshopId, title, available);
+            return;
+        }
+
+        details = new ModDetails(this);
+        details.SetItem(workshopId, title, available);
+        Find.WindowStack.Add(details);
+    }
+
+    private static bool IsContextClick(Rect rect) =>
+        Event.current is { type: EventType.MouseUp, button: 1 } && Mouse.IsOver(rect);
+
+    private static void ShowRowMenu(ulong id, bool showUnsubscribe = false, ModMetaData mod = null, Page_ModsConfig page = null)
+    {
+        var options = new List<FloatMenuOption>(mod != null ? 3 : showUnsubscribe ? 2 : 1);
+        if (mod != null)
+        {
+            var enable = !mod.Active;
+            options.Add(new FloatMenuOption(enable ? "Enable" : "Disable", () => SetModEnabled(page, mod, enable)));
+        }
+        if (showUnsubscribe)
+            options.Add(new FloatMenuOption("Unsubscribe".Translate(), CollectionsIntegration.CanUnsubscribe(id)
+                ? () => ConfirmUnsubscribe(id, mod) : null));
+        options.Add(new FloatMenuOption("View in Steam", id != 0 ? () => OpenInSteam(id) : null));
+        Event.current.Use();
+        Find.WindowStack.Add(new FloatMenu(options));
+    }
+
+    private static void SetModEnabled(Page_ModsConfig page, ModMetaData mod, bool enable)
+    {
+        if (enable)
+            CollectionsIntegration.Enable(page, mod);
+        else
+            Disable(page, mod);
+    }
+
+    private static void ConfirmUnsubscribe(ulong id, ModMetaData mod)
+    {
+        Find.WindowStack.Add(Dialog_MessageBox.CreateConfirmation("ConfirmUnsubscribeFrom".Translate(mod?.Name ?? id.ToString()), () =>
+        {
+            if (CollectionsIntegration.SetSubscription(id, subscribe: false) && mod != null)
+                mod.enabled = false;
+        }, destructive: true));
+    }
+
+    private static void OpenInSteam(ulong id) => SteamUtility.OpenWorkshopPage(new PublishedFileId_t(id));
+
+    private static (Rect Main, Rect Details) WindowRects(float screenWidth, float screenHeight, bool withDetails)
+    {
+        const float gap = 8;
+        var availableWidth = screenWidth - 16;
+        var height = Math.Min(900, screenHeight - 16);
+        var detailWidth = withDetails ? Math.Min(480, (availableWidth - gap) * 0.30f) : 0;
+        var width = Math.Min(1510, availableWidth - (withDetails ? detailWidth + gap : 0));
+        var x = (screenWidth - width - (withDetails ? detailWidth + gap : 0)) / 2f;
+        var y = (screenHeight - height) / 2f;
+        return (new Rect(x, y, width, height), new Rect(x + width + gap, y, detailWidth, height * 0.75f));
+    }
+
+    private sealed class ModDetails : Window
+    {
+        private readonly AddonsPage owner;
+        private readonly WindowLayer parentLayer;
+        private ulong workshopId;
+        private string title;
+        private bool available;
+
+        internal ModDetails(AddonsPage owner)
+        {
+            this.owner = owner;
+            parentLayer = owner.NativePage.layer;
+            owner.NativePage.layer = WindowLayer.GameUI;
             doCloseX = true;
             closeOnAccept = false;
-            absorbInputAroundWindow = true;
-            base.PreOpen();
+            focusWhenOpened = false;
+        }
+
+        internal void SetItem(ulong id, string name, bool isAvailable)
+        {
+            workshopId = id;
+            title = name;
+            available = isAvailable;
+        }
+
+        protected override void SetInitialSizeAndPosition()
+        {
+            var rects = WindowRects(UI.screenWidth, UI.screenHeight, withDetails: true);
+            owner.NativePage.windowRect = rects.Main;
+            windowRect = rects.Details;
+        }
+
+        public override void PostClose()
+        {
+            owner.details = null;
+            owner.NativePage.layer = parentLayer;
+            owner.NativePage.windowRect = WindowRects(UI.screenWidth, UI.screenHeight, withDetails: false).Main;
         }
 
         public override void DoWindowContents(Rect rect)
         {
-            if (Selection(page) is { } mod)
-                ModInfo(page, new Rect(0, 0, rect.width - 24, rect.height), mod);
+            if (workshopId == 0)
+            {
+                if (Selection(owner.NativePage) is { } mod)
+                    ModInfo(owner.NativePage, new Rect(0, 0, rect.width - 8, rect.height), mod);
+                else
+                    Close(doCloseSound: false);
+                return;
+            }
+
+            Text.Font = GameFont.Medium;
+            var titleHeight = Text.CalcHeight(title, rect.width);
+            Widgets.Label(new Rect(0, 0, rect.width, titleHeight), title);
+            Text.Font = GameFont.Small;
+            var status = !available ? "Unavailable" : CollectionsIntegration.SubscriptionStatus(workshopId) ?? "Not subscribed";
+            Widgets.Label(new Rect(0, titleHeight + 8, rect.width, 24), status);
+            if (Widgets.ButtonText(new Rect(0, titleHeight + 42, 130, 30), "View in Steam"))
+                OpenInSteam(workshopId);
+        }
+    }
+
+    [HarmonyPatch(typeof(Page_ModsConfig), nameof(Page_ModsConfig.PostClose))]
+    private static class ClosePageDetails
+    {
+        private static void Prefix(Page_ModsConfig __instance)
+        {
+            if (Views.TryGetValue(__instance, out var view))
+                view.details?.Close(doCloseSound: false);
         }
     }
 
@@ -267,11 +480,9 @@ internal sealed class AddonsPage(Page_ModsConfig page)
     {
         private static void Postfix(Window __instance)
         {
-            if (__instance is not Page_ModsConfig)
-                return;
-            var width = Math.Min(1510, UI.screenWidth - 16);
-            var height = Math.Min(900, UI.screenHeight - 16);
-            __instance.windowRect = new Rect((UI.screenWidth - width) / 2f, (UI.screenHeight - height) / 2f, width, height);
+            if (__instance is Page_ModsConfig page)
+                page.windowRect = WindowRects(UI.screenWidth, UI.screenHeight,
+                    Views.TryGetValue(page, out var view) && view.details != null).Main;
         }
     }
 
@@ -291,16 +502,22 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
             var code = instructions.ToList();
+            var getEvent = AccessTools.PropertyGetter(typeof(Event), nameof(Event.current));
             var beginGroup = AccessTools.DeclaredMethod(typeof(Widgets), nameof(Widgets.BeginGroup), [typeof(Rect)]);
             var endGroup = AccessTools.DeclaredMethod(typeof(Widgets), nameof(Widgets.EndGroup), Type.EmptyTypes);
-            var start = code.FindIndex(instruction => instruction.Calls(beginGroup)) + 1;
-            var end = code.FindIndex(start, instruction => instruction.Calls(endGroup));
-            if (start == 0 || end < start || code.Count(instruction => instruction.Calls(beginGroup)) != 1 ||
-                code.Count(instruction => instruction.Calls(endGroup)) != 1)
-                throw new InvalidOperationException("The native Addons drawing block could not be located.");
+            var start = code.FindIndex(instruction => instruction.Calls(getEvent));
+            var begin = code.FindIndex(instruction => instruction.Calls(beginGroup));
+            var end = code.FindIndex(instruction => instruction.Calls(endGroup));
+            var up = AccessTools.DeclaredMethod(typeof(Page_ModsConfig), "OnUpKey");
+            var down = AccessTools.DeclaredMethod(typeof(Page_ModsConfig), "OnDownKey");
+            if (start < 0 || begin <= start || end <= begin || code.Count(instruction => instruction.Calls(beginGroup)) != 1 ||
+                !code.GetRange(start, begin - start).Any(instruction => instruction.Calls(up)) ||
+                !code.GetRange(start, begin - start).Any(instruction => instruction.Calls(down)))
+                throw new InvalidOperationException("The native Addons keyboard and drawing blocks could not be located.");
 
+            var loadRect = new CodeInstruction(OpCodes.Ldarg_1).MoveLabelsFrom(code[start]);
             code.RemoveRange(start, end - start);
-            code.InsertRange(start, [new(OpCodes.Ldarg_0), new(OpCodes.Ldarg_1),
+            code.InsertRange(start, [loadRect, new(OpCodes.Call, beginGroup), new(OpCodes.Ldarg_0), new(OpCodes.Ldarg_1),
                 new(OpCodes.Call, AccessTools.DeclaredMethod(typeof(AddonsPage), nameof(DrawPage)))]);
             return code;
         }
@@ -388,25 +605,66 @@ internal sealed class AddonsPage(Page_ModsConfig page)
     [HarmonyPatch(typeof(Page_ModsConfig), "DoModRow")]
     private static class NativeRowActions
     {
-        private static void Prefix(Page_ModsConfig __instance, ref Rect r, ModMetaData mod, int index, bool isDragged)
+        private static void Prefix(Page_ModsConfig __instance, Rect r, ModMetaData mod, List<ModMetaData> list, int index, bool isDragged)
         {
             if (isDragged || mod == null)
                 return;
-            const float actionWidth = 28;
-            r.width -= actionWidth;
             if (ReorderableWidget.Dragging)
                 return;
-            if (!mod.Active && HasDisabledCollection(__instance) && Event.current is { type: EventType.MouseUp, button: 0, control: true, shift: true } click &&
-                r.Contains(click.mousePosition) && (Selection(__instance)?.Active != false || SelectedIndex(__instance) < 0))
+            if (IsContextClick(r))
+                ShowRowMenu(mod.OnSteamWorkshop ? (ulong)mod.GetPublishedFileId() : 0, showUnsubscribe: true, mod, __instance);
+            if (Event.current is { type: EventType.MouseUp, button: 0, control: true, shift: true } click &&
+                r.Contains(click.mousePosition) && ((uint)SelectedIndex(__instance) >= (uint)list.Count ||
+                    Selection(__instance)?.Active != mod.Active))
+            {
                 SelectedIndex(__instance) = index;
-            var button = new Rect(r.xMax + 2, r.y + 1, actionWidth - 4, r.height - 2);
-            TooltipHandler.TipRegion(button, mod.Active ? "Disable" : "Enable");
-            if (!Widgets.ButtonText(button, mod.Active ? "‹" : "›"))
-                return;
-            if (mod.Active)
-                Disable(__instance, mod);
-            else
-                CollectionsIntegration.Enable(__instance, mod);
+            }
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var button = AccessTools.DeclaredMethod(typeof(Widgets), nameof(Widgets.ButtonInvisible), [typeof(Rect), typeof(bool)]);
+            var select = AccessTools.DeclaredMethod(typeof(NativeRowActions), nameof(SelectRow));
+            var count = 0;
+            foreach (var instruction in instructions)
+            {
+                if (!instruction.Calls(button))
+                {
+                    yield return instruction;
+                    continue;
+                }
+                count++;
+                yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction).MoveBlocksFrom(instruction);
+                yield return new CodeInstruction(OpCodes.Call, select);
+            }
+            if (count != 1)
+                throw new InvalidOperationException("The native Addons row selection button could not be located.");
+        }
+
+        private static bool SelectRow(Rect rect, bool mouseoverSound, Page_ModsConfig page)
+        {
+            if (!Widgets.ButtonInvisible(rect, mouseoverSound))
+                return false;
+            if (!ReorderableWidget.Dragging && Views.TryGetValue(page, out var view))
+            {
+                view.emptyKeyboardPane = null;
+                view.ShowDetails();
+            }
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(Page_ModsConfig), "DoModRowDownloading", typeof(Rect), typeof(int), typeof(Verse.Steam.WorkshopItem_Downloading))]
+    private static class DownloadingRowActions
+    {
+        private static void Prefix(Page_ModsConfig __instance, Rect r, Verse.Steam.WorkshopItem_Downloading item)
+        {
+            if (IsContextClick(r))
+                ShowRowMenu((ulong)item.PublishedFileId, showUnsubscribe: true);
+            r.xMin += 28;
+            r.xMax -= r.height;
+            if (Widgets.ButtonInvisible(r, doMouseoverSound: false) && Views.TryGetValue(__instance, out var view))
+                view.ShowDetails((ulong)item.PublishedFileId, $"Workshop mod {item.PublishedFileId}");
         }
     }
 }

@@ -32,6 +32,7 @@ internal static class CollectionsIntegration
     private static bool IsSubscribed(EItemState state) => (state & EItemState.k_EItemStateSubscribed) != 0;
 
     internal static bool CanSubscribe(ulong id) => Installed(id) == null && CanSetSubscription(id, subscribe: true);
+    internal static bool CanUnsubscribe(ulong id) => id != 0 && CanSetSubscription(id, subscribe: false);
 
     private static bool CanSetSubscription(ulong id, bool subscribe) => SteamOnline &&
         !subscriptionRequests.ContainsKey(id) && IsSubscribed(id) != subscribe;

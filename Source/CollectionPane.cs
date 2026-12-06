@@ -31,7 +31,7 @@ internal sealed class CollectionPane
 
     internal ulong Selected => selected;
 
-    internal bool Draw(Rect rect, CollectionProfile profile, string search)
+    internal bool Draw(Rect rect, CollectionProfile profile, string search, AddonsPage addons)
     {
         var openManager = false;
         Widgets.BeginGroup(rect);
@@ -69,7 +69,7 @@ internal sealed class CollectionPane
                 openManager = true;
             }
             TooltipHandler.TipRegion(manage, "Add a collection URL, follow suggestions, or manage followed collections");
-            DrawMods(new Rect(0, 60, rect.width, rect.height - 60), profile);
+            DrawMods(new Rect(0, 60, rect.width, rect.height - 60), profile, addons);
         }
         Widgets.EndGroup();
         return openManager;
@@ -348,7 +348,7 @@ internal sealed class CollectionPane
         filteredCollection = collection;
     }
 
-    private void DrawMods(Rect rect, CollectionProfile profile)
+    private void DrawMods(Rect rect, CollectionProfile profile, AddonsPage addons)
     {
         var collection = profile.Get(selected);
         var width = rect.width;
@@ -428,7 +428,7 @@ internal sealed class CollectionPane
         var firstMod = Math.Max(0, (int)MathF.Floor((scrollTop - modsTop) / rowHeight));
         var lastMod = Math.Min(filteredMods.Count, (int)MathF.Ceiling((scrollBottom - modsTop) / rowHeight));
         for (var index = firstMod; index < lastMod; index++)
-            DrawMod(filteredMods[index], rowWidth, modsTop + index * rowHeight, profile);
+            DrawMod(filteredMods[index], rowWidth, modsTop + index * rowHeight, profile, addons);
         Widgets.EndScrollView();
     }
 
@@ -476,7 +476,7 @@ internal sealed class CollectionPane
         TooltipHandler.TipRegion(button, "Subscribe to selected mods in this collection, including mods hidden by search or filters. This does not enable them.");
     }
 
-    private void DrawMod(WorkshopMember member, float width, float y, CollectionProfile profile)
+    private void DrawMod(WorkshopMember member, float width, float y, CollectionProfile profile, AddonsPage addons)
     {
         const float titleX = 23;
         const float ignoreWidth = 66;
@@ -517,7 +517,9 @@ internal sealed class CollectionPane
         Widgets.Label(subtitle, status.Truncate(subtitle.width));
         GUI.color = previousColor;
         var error = ignored ? null : CollectionsIntegration.SubscriptionError(member.Id);
-        TooltipHandler.TipRegion(new Rect(title.x, y, title.width, 43), error == null ? member.Title : $"{member.Title}\n{error}");
+        var detailsRect = new Rect(title.x, y, title.width, 43);
+        TooltipHandler.TipRegion(detailsRect, error == null ? member.Title : $"{member.Title}\n{error}");
+        addons.DrawCollectionModActions(detailsRect, member, installed);
     }
 
     private void Check(CollectionProfile profile, ulong id)
