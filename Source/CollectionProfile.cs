@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 
 namespace Collections;
@@ -73,15 +74,23 @@ internal sealed record CollectionChange(WorkshopCollection Before, WorkshopColle
     private static (ulong, bool) Key(WorkshopMember member) => (member.Id, member.IsCollection);
 }
 
-internal readonly record struct CollectionListEntry(ulong Id, string Title, WorkshopCollection Followed, string SuggestedBy);
+internal readonly record struct CollectionListEntry(ulong Id, string Title, WorkshopCollection Followed, string SuggestedBy,
+    WorkshopCollection Preview = null, bool Unfollowed = false);
 
 internal sealed class CollectionProfile
 {
+    private sealed record SavedCollection(ulong Id, string Title, WorkshopMember[] Members,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unfollowed = false)
+    {
+        internal WorkshopCollection Snapshot() => new(Id, Title, Members);
+    }
+
     private sealed class Lookup(bool follow)
     {
         internal readonly bool Follow = follow;
         internal volatile string Progress = "Checking the Steam Workshop…";
         internal Task<WorkshopCollection> Task;
+        internal bool DiscardResult;
     }
 
     private readonly string path;
@@ -94,6 +103,7 @@ internal sealed class CollectionProfile
     private readonly Dictionary<ulong, string> errors = new();
     private readonly Dictionary<ulong, CollectionChange> changes = new();
     private WorkshopCollection[] collections = [];
+    private WorkshopCollection[] unfollowed = [];
     private int newAnnouncements;
 
     internal CollectionProfile(string path, Func<ulong, Task<WorkshopCollection>> fetch = null)
@@ -104,18 +114,19 @@ internal sealed class CollectionProfile
         try
         {
             using var file = File.OpenRead(path);
-            collections = JsonSerializer.Deserialize<WorkshopCollection[]>(file) ?? throw new JsonException();
-            if (collections.Any(entry => entry?.Title == null || entry.Id == 0 || entry.Members == null ||
+            var saved = JsonSerializer.Deserialize<SavedCollection[]>(file) ?? throw new JsonException();
+            if (saved.Any(entry => entry?.Title == null || entry.Id == 0 || entry.Members == null ||
                 entry.Members.Any(member => member?.Title == null || member.Id == 0)) ||
-                collections.Select(entry => entry.Id).Distinct().Count() != collections.Length)
+                saved.Select(entry => entry.Id).Distinct().Count() != saved.Length)
                 throw new JsonException();
+            collections = saved.Where(entry => !entry.Unfollowed).Select(entry => entry.Snapshot()).ToArray();
+            unfollowed = saved.Where(entry => entry.Unfollowed).Select(entry => entry.Snapshot()).ToArray();
         }
         catch (FileNotFoundException)
         {
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
-            collections = [];
             LoadError = "Could not read saved Collections. Check the profile’s Config/Collections.json and restart.";
         }
 
@@ -164,6 +175,8 @@ internal sealed class CollectionProfile
     internal IReadOnlyList<WorkshopCollection> All => collections;
     internal IReadOnlyList<CollectionListEntry> Entries => entries ??= BuildEntries();
     internal WorkshopCollection Get(ulong id) => Array.Find(collections, entry => entry.Id == id);
+    internal int UnfollowedCount => unfollowed.Length;
+    internal WorkshopCollection GetUnfollowed(ulong id) => Array.Find(unfollowed, entry => entry.Id == id);
     internal string Error(ulong id) => errors.GetValueOrDefault(id);
     internal CollectionChange Change(ulong id) => changes.GetValueOrDefault(id);
     internal IReadOnlyDictionary<ulong, CollectionChange> Changes => changes;
@@ -197,7 +210,7 @@ internal sealed class CollectionProfile
 
     internal void Check(ulong id)
     {
-        if (Get(id) == null && !previews.Exists(entry => entry.Id == id))
+        if (Get(id) == null && GetUnfollowed(id) == null && !previews.Exists(entry => entry.Id == id))
             Start(id, follow: false);
     }
 
@@ -209,10 +222,13 @@ internal sealed class CollectionProfile
 
     internal void Follow(ulong id)
     {
-        if (LoadError != null || Get(id) != null || IsChecking(id))
+        if (LoadError != null || Get(id) != null)
+            return;
+        var archived = GetUnfollowed(id);
+        if (archived == null && IsChecking(id))
             return;
         var preview = previews.FindIndex(entry => entry.Id == id);
-        if (preview < 0)
+        if (archived == null && preview < 0)
         {
             Start(id, follow: true);
             return;
@@ -220,8 +236,13 @@ internal sealed class CollectionProfile
 
         try
         {
-            Save([..collections, previews[preview]]);
-            previews.RemoveAt(preview);
+            if (archived != null)
+                Save([..collections, archived], unfollowed.Where(entry => entry.Id != id).ToArray());
+            else
+            {
+                Save([..collections, previews[preview]]);
+                previews.RemoveAt(preview);
+            }
             errors.Remove(id);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -242,22 +263,26 @@ internal sealed class CollectionProfile
 
     private IReadOnlyList<CollectionListEntry> BuildEntries()
     {
-        var result = new List<CollectionListEntry>(previews.Count + collections.Length);
+        var result = new List<CollectionListEntry>(previews.Count + collections.Length + unfollowed.Length);
         var listed = new HashSet<ulong>();
         foreach (var preview in previews)
         {
             listed.Add(preview.Id);
-            result.Add(new(preview.Id, preview.Title, null, null));
+            result.Add(new(preview.Id, preview.Title, null, null, preview));
         }
         foreach (var collection in collections)
         {
             listed.Add(collection.Id);
             result.Add(new(collection.Id, collection.Title, collection, null));
         }
+        foreach (var collection in unfollowed)
+            listed.Add(collection.Id);
         foreach (var collection in collections)
             foreach (var member in collection.Members)
                 if (member.IsCollection && member.Available && listed.Add(member.Id))
                     result.Add(new(member.Id, member.Title, null, collection.Title));
+        foreach (var collection in unfollowed)
+            result.Add(new(collection.Id, collection.Title, null, null, collection, Unfollowed: true));
         return result;
     }
 
@@ -278,6 +303,11 @@ internal sealed class CollectionProfile
             if (id == 0)
                 return;
             requests.Remove(id, out var completed);
+            if (completed.DiscardResult)
+            {
+                _ = completed.Task.Exception;
+                continue;
+            }
             try
             {
                 var current = completed.Task.GetAwaiter().GetResult();
@@ -339,9 +369,13 @@ internal sealed class CollectionProfile
 
     internal bool Unfollow(ulong id)
     {
+        if (Get(id) is not { } collection)
+            return false;
         try
         {
-            Save(collections.Where(entry => entry.Id != id).ToArray());
+            Save(collections.Where(entry => entry.Id != id).ToArray(), [..unfollowed, collection]);
+            if (requests.TryGetValue(id, out var lookup))
+                lookup.DiscardResult = true;
             changes.Remove(id);
             errors.Remove(id);
             return true;
@@ -353,10 +387,13 @@ internal sealed class CollectionProfile
         }
     }
 
-    private void Save(WorkshopCollection[] next)
+    private void Save(WorkshopCollection[] next, WorkshopCollection[] nextUnfollowed = null)
     {
-        SaveFile(path, next);
+        nextUnfollowed ??= unfollowed;
+        SaveFile(path, next.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members))
+            .Concat(nextUnfollowed.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members, Unfollowed: true))));
         collections = next;
+        unfollowed = nextUnfollowed;
         entries = null;
     }
 

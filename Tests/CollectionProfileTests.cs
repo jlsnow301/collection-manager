@@ -35,7 +35,55 @@ public sealed class CollectionProfileTests
         restarted.Get(Original.Id).Members.Should().Equal(Original.Members);
         restarted.Unfollow(Original.Id).Should().BeTrue();
 
-        new CollectionProfile(path, _ => Task.FromResult(Original)).All.Should().BeEmpty();
+        var archived = new CollectionProfile(path, _ => throw new System.InvalidOperationException("Unfollowed collections must not be checked."));
+        archived.All.Should().BeEmpty();
+        var entry = archived.Entries.Should().ContainSingle().Which;
+        entry.Unfollowed.Should().BeTrue();
+        entry.Preview.Members.Should().Equal(Original.Members);
+        archived.Check(Original.Id);
+        archived.Follow(Original.Id);
+        archived.Entries.Should().ContainSingle().Which.Unfollowed.Should().BeFalse();
+        new CollectionProfile(path, _ => Task.FromResult(Original)).Get(Original.Id).Members.Should().Equal(Original.Members);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void InFlightRecheckCannotChangeAnUnfollowedSnapshot(bool restoreBeforeCompletion)
+    {
+        FollowOriginal();
+        var refresh = new TaskCompletionSource<WorkshopCollection>();
+        var profile = new CollectionProfile(path, _ => refresh.Task);
+
+        profile.Unfollow(Original.Id).Should().BeTrue();
+        if (restoreBeforeCompletion)
+            profile.Follow(Original.Id);
+        refresh.SetResult(Changed);
+        profile.Update();
+
+        profile.TakeAnnouncements().Should().Be(0);
+        if (!restoreBeforeCompletion)
+        {
+            profile.Entries.Should().ContainSingle().Which.Preview.Title.Should().Be(Original.Title);
+            profile.Follow(Original.Id);
+        }
+        profile.Get(Original.Id).Title.Should().Be(Original.Title);
+    }
+
+    [TestMethod]
+    public void FailedArchiveOrRestoreSaveLeavesTheCollectionInItsPreviousSection()
+    {
+        var profile = FollowOriginal();
+        Directory.CreateDirectory(path + ".tmp");
+        profile.Unfollow(Original.Id).Should().BeFalse();
+        profile.Entries.Should().ContainSingle().Which.Followed.Should().Be(Original);
+        Directory.Delete(path + ".tmp");
+        profile.Unfollow(Original.Id).Should().BeTrue();
+
+        Directory.CreateDirectory(path + ".tmp");
+        profile.Follow(Original.Id);
+        profile.Entries.Should().ContainSingle().Which.Unfollowed.Should().BeTrue();
+        profile.All.Should().BeEmpty();
     }
 
     [TestMethod]
@@ -122,7 +170,9 @@ public sealed class CollectionProfileTests
 
         lookup.SetResult(Original);
         profile.Update();
-        profile.Entries.Should().ContainSingle().Which.Should().Be(new CollectionListEntry(Original.Id, Original.Title, null, null));
+        var preview = profile.Entries.Should().ContainSingle().Which;
+        preview.Followed.Should().BeNull();
+        preview.Preview.Members.Should().Equal(Original.Members);
         new CollectionProfile(path).All.Should().BeEmpty();
 
         profile.Follow(Original.Id);
@@ -166,12 +216,20 @@ public sealed class CollectionProfileTests
         profile.Follow(otherParent.Id);
         profile.Entries.Should().HaveCount(3).And.ContainSingle(entry => entry.SuggestedBy == parent.Title && entry.Id == child.Id);
 
-        profile.Follow(child.Id);
+        profile.Check(child.Id);
         profile.Update();
+        var preview = profile.Entries.Should().HaveCount(3).And.ContainSingle(entry => entry.Id == child.Id).Which;
+        preview.Preview.Members.Should().Equal(child.Members);
+        preview.Followed.Should().BeNull();
+
+        profile.Follow(child.Id);
         profile.Entries.Should().HaveCount(3).And.ContainSingle(entry => entry.Id == child.Id && entry.Followed == child);
         profile.Unfollow(child.Id).Should().BeTrue();
         profile.Unfollow(parent.Id).Should().BeTrue();
-        profile.Entries.Should().ContainSingle(entry => entry.Id == child.Id && entry.SuggestedBy == otherParent.Title);
+        var archivedChild = profile.Entries.Should().ContainSingle(entry => entry.Id == child.Id).Which;
+        archivedChild.Unfollowed.Should().BeTrue();
+        archivedChild.SuggestedBy.Should().BeNull();
+        profile.Entries[0].Followed.Should().Be(otherParent);
     }
 
     [TestMethod]

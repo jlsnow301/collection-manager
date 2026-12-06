@@ -9,7 +9,7 @@
     <PackageReference Include="MSTest.TestAdapter" Version="3.8.3" />
     <PackageReference Include="MSTest.TestFramework" Version="3.8.3" />
     <PackageReference Include="FluentAssertions" Version="7.0.0" />
-    <Compile Include="../Source/AddonsPaneWidths.cs" Link="AddonsPaneWidths.cs" />
+    <Compile Include="../Source/AddonsListFilter.cs" Link="AddonsListFilter.cs" />
     <Compile Include="../Source/CollectionProfile.cs" Link="CollectionProfile.cs" />
     <Compile Include="../Source/CollectionModFilters.cs" Link="CollectionModFilters.cs" />
     <Compile Include="../Source/CollectionSubscriptionSelection.cs" Link="CollectionSubscriptionSelection.cs" />

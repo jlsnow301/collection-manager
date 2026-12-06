@@ -4,6 +4,7 @@ using System.IO;
 using HarmonyLib;
 using RimWorld;
 using Steamworks;
+using UnityEngine;
 using Verse;
 using Verse.Steam;
 
@@ -28,11 +29,13 @@ internal static class CollectionsIntegration
     internal static bool SteamOnline => SteamManager.Initialized;
     internal static bool IsSubscribed(ulong id) => IsSubscribed(ItemState(id));
 
+    internal static void ViewInSteam(ulong id) => SteamUtility.OpenWorkshopPage(new PublishedFileId_t(id));
+    internal static void ViewInBrowser(ulong id) => Application.OpenURL($"https://steamcommunity.com/sharedfiles/filedetails/?id={id}");
+
     private static EItemState ItemState(ulong id) => (EItemState)SteamUGC.GetItemState(new PublishedFileId_t(id));
     private static bool IsSubscribed(EItemState state) => (state & EItemState.k_EItemStateSubscribed) != 0;
 
     internal static bool CanSubscribe(ulong id) => Installed(id) == null && CanSetSubscription(id, subscribe: true);
-    internal static bool CanUnsubscribe(ulong id) => id != 0 && CanSetSubscription(id, subscribe: false);
 
     private static bool CanSetSubscription(ulong id, bool subscribe) => SteamOnline &&
         !subscriptionRequests.ContainsKey(id) && IsSubscribed(id) != subscribe;

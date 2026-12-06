@@ -15,23 +15,28 @@ public sealed class CollectionModFiltersTests
         new(3, "Nested collection", true, true),
         new(4, "Missing mod", false, true),
         new(5, "Ignored mod", false, true),
-        new(6, "Downloading patch", false, true)
+        new(6, "Downloading patch", false, true),
+        new(7, "Unavailable mod", false, false),
+        new(8, "Unavailable ignored mod", false, false),
+        new(9, "Unavailable collection", true, false),
+        new(10, "Unavailable installed mod", false, false)
     ];
 
-    [DataRow((int)CollectionModFilter.Missing, new ulong[] { 4, 6 })]
-    [DataRow((int)CollectionModFilter.All, new ulong[] { 1, 2, 4, 5, 6 })]
-    [DataRow((int)CollectionModFilter.IgnoredOnly, new ulong[] { 5 })]
+    [DataRow((int)CollectionModFilter.Missing, new ulong[] { 4, 6 }, new ulong[] { })]
+    [DataRow((int)CollectionModFilter.Invalid, new ulong[] { 7, 8, 10 }, new ulong[] { 9 })]
+    [DataRow((int)CollectionModFilter.All, new ulong[] { 1, 2, 4, 5, 6, 7, 8, 10 }, new ulong[] { 3, 9 })]
+    [DataRow((int)CollectionModFilter.Ignored, new ulong[] { 5, 8 }, new ulong[] { })]
     [TestMethod]
-    public void ViewsKeepWorkshopOrderAndOnlyShowNestedCollectionsInAll(int filter, ulong[] expected)
+    public void ViewsKeepWorkshopOrderAndFilterModsAndNestedCollectionsSeparately(int filter, ulong[] expectedMods, ulong[] expectedNested)
     {
         var visible = new List<WorkshopMember>();
         var nested = new List<WorkshopMember>();
 
         CollectionModFilters.Apply(Members, visible, nested, (CollectionModFilter)filter,
-            id => id is 1 or 2, id => id is 3 or 5);
+            id => id is 1 or 2 or 10, id => id is 3 or 5 or 8 or 9);
 
-        visible.Select(member => member.Id).Should().Equal(expected);
-        nested.Select(member => member.Id).Should().Equal(filter == (int)CollectionModFilter.All ? [3UL] : []);
+        visible.Select(member => member.Id).Should().Equal(expectedMods);
+        nested.Select(member => member.Id).Should().Equal(expectedNested);
     }
 
     [TestMethod]
@@ -56,7 +61,7 @@ public sealed class CollectionModFiltersTests
         var visible = new List<WorkshopMember>();
         var nested = new List<WorkshopMember>();
 
-        CollectionModFilters.Apply(Members, visible, nested, CollectionModFilter.IgnoredOnly,
+        CollectionModFilters.Apply(Members, visible, nested, CollectionModFilter.Ignored,
             id => id == 1, id => id is 1 or 3 or 5);
 
         visible.Select(member => member.Id).Should().Equal(1UL, 5UL);
@@ -77,6 +82,21 @@ public sealed class CollectionModFiltersTests
     }
 
     [TestMethod]
+    public void WarningCountsAllUnavailableItemsEvenWhenNoneAreVisible()
+    {
+        var visible = new List<WorkshopMember>();
+        var nested = new List<WorkshopMember>();
+
+        CollectionModFilters.Apply(Members, visible, nested, CollectionModFilter.Invalid,
+            id => id == 10, id => id == 8, "no matches");
+
+        visible.Should().BeEmpty();
+        nested.Should().BeEmpty();
+        CollectionModFilters.CountUnavailable(Members).Should().Be(4);
+        CollectionModFilters.CountUnavailable([Members[2], Members[4]]).Should().Be(0);
+    }
+
+    [TestMethod]
     public void SearchNarrowsMissingWithoutShowingInstalledOrIgnoredMatches()
     {
         var visible = new List<WorkshopMember>();
@@ -86,16 +106,5 @@ public sealed class CollectionModFiltersTests
 
         visible.Select(member => member.Id).Should().Equal(4UL);
         nested.Should().BeEmpty();
-    }
-
-    [TestMethod]
-    public void SwitchingDisabledCollectionReplacesMembershipAndExcludesNestedCollections()
-    {
-        var ids = new HashSet<ulong>();
-        CollectionModFilters.CollectModIds(new WorkshopCollection(7, "First", [Members[0], Members[1]]), ids);
-        ids.Should().BeEquivalentTo(new ulong[] { 1, 2 });
-
-        CollectionModFilters.CollectModIds(new WorkshopCollection(8, "Second", [Members[1], Members[2], Members[4]]), ids);
-        ids.Should().BeEquivalentTo(new ulong[] { 2, 5 });
     }
 }

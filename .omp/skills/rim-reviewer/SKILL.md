@@ -1,5 +1,5 @@
 ---
-name: port-reviewer
+name: rim-reviewer
 description: Independently review a completed legacy-to-GPUI port after checks using its spec, diff, and check results; medium-model role, not worker rationale.
 ---
 
@@ -21,7 +21,7 @@ Act as the independent **medium-model** post-check reviewer. Use only the approv
 
 Return **APPROVE**, **REJECT**, or **BLOCKED**; list evidence-backed findings by severity and distinguish spec, implementation, and check issues. Return a flawed spec for **replan**; return implementation defects for **revision**. Missing inputs or gate results are **BLOCKED**; failed gates are never approval. Approve only when every specified behavior and required gate has evidence of success.
 
-Include a role-load receipt proving this file was actually read: `role-load: skill://port-reviewer; decision: <role-specific disposition>`. Include the review receipt: `spec: <requirement>; diff: <path:line>; checks: <results>; disposition: <approve/reject/blocked>`. Done when all behavior, risks, and gates have a disposition and both receipts are present.
+Include a role-load receipt proving this file was actually read: `role-load: skill://rim-reviewer; decision: <role-specific disposition>`. Include the review receipt: `spec: <requirement>; diff: <path:line>; checks: <results>; disposition: <approve/reject/blocked>`. Done when all behavior, risks, and gates have a disposition and both receipts are present.
 
 ## Escalation
 

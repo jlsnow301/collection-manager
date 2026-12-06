@@ -6,8 +6,9 @@ namespace Collections;
 internal enum CollectionModFilter
 {
     Missing,
+    Invalid,
     All,
-    IgnoredOnly
+    Ignored
 }
 
 internal static class CollectionModFilters
@@ -24,14 +25,15 @@ internal static class CollectionModFilters
                 continue;
             if (member.IsCollection)
             {
-                if (filter == CollectionModFilter.All)
+                if (filter == CollectionModFilter.All || filter == CollectionModFilter.Invalid && !member.Available)
                     nestedCollections.Add(member);
                 continue;
             }
             var show = filter switch
             {
-                CollectionModFilter.IgnoredOnly => isIgnored(member.Id),
-                CollectionModFilter.Missing => !isIgnored(member.Id) && !isInstalled(member.Id),
+                CollectionModFilter.Invalid => !member.Available,
+                CollectionModFilter.Ignored => isIgnored(member.Id),
+                CollectionModFilter.Missing => member.Available && !isIgnored(member.Id) && !isInstalled(member.Id),
                 _ => true
             };
             if (show)
@@ -39,11 +41,12 @@ internal static class CollectionModFilters
         }
     }
 
-    internal static void CollectModIds(WorkshopCollection collection, HashSet<ulong> ids)
+    internal static int CountUnavailable(WorkshopMember[] members)
     {
-        ids.Clear();
-        foreach (var member in collection.Members)
-            if (!member.IsCollection)
-                ids.Add(member.Id);
+        var count = 0;
+        foreach (var member in members)
+            if (!member.Available)
+                count++;
+        return count;
     }
 }

@@ -1,5 +1,5 @@
 ---
-name: port-planner
+name: rim-planner
 description: >
   Plan legacy-to-GPUI feature ports: dependency order, Rust API and ownership contracts,
   file boundaries, and behavior-parity acceptance.

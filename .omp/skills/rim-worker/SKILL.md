@@ -1,5 +1,5 @@
 ---
-name: port-worker
+name: rim-worker
 description: "Port existing behavior into GPUI, from bounded pure/data/tests changes through explicitly scoped async/shared-state work. Implement in-scope GPUI UI; preserve legacy behavior and report cargo-check and gate evidence."
 ---
 
