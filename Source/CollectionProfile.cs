@@ -15,6 +15,11 @@ internal readonly record struct ModChange(WorkshopMember Before, WorkshopMember 
     internal bool? Subscription => Before == null && After.Available ? true : After == null ? false : null;
 }
 
+internal readonly record struct ReviewDelta(ulong CollectionId, ModChange Change);
+
+internal sealed record ReviewMod(WorkshopMember Mod, ReviewDelta[] Deltas, bool? Subscription,
+    string Summary, string Protection);
+
 internal sealed record CollectionChange(WorkshopCollection Before, WorkshopCollection After,
     IReadOnlyList<ModChange> Mods, int Added, int Removed, bool Reordered, bool NestedChanged)
 {
@@ -102,6 +107,8 @@ internal sealed class CollectionProfile
     private IReadOnlyList<CollectionListEntry> entries;
     private readonly Dictionary<ulong, string> errors = new();
     private readonly Dictionary<ulong, CollectionChange> changes = new();
+    private readonly HashSet<ReviewDelta> ignoredChanges = new();
+    internal int ReviewVersion { get; private set; }
     private WorkshopCollection[] collections = [];
     private WorkshopCollection[] unfollowed = [];
     private int newAnnouncements;
@@ -150,6 +157,7 @@ internal sealed class CollectionProfile
     internal string LoadError { get; }
     internal string IgnoreLoadError { get; }
     internal bool IsIgnored(ulong id) => ignored.Contains(id);
+    internal IReadOnlyCollection<ulong> IgnoredMods => ignored;
 
     internal bool SetIgnored(ulong id, bool value)
     {
@@ -160,6 +168,7 @@ internal sealed class CollectionProfile
         try
         {
             SaveFile(ignoredPath, ignored);
+            ReviewVersion++;
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -181,29 +190,66 @@ internal sealed class CollectionProfile
     internal CollectionChange Change(ulong id) => changes.GetValueOrDefault(id);
     internal IReadOnlyDictionary<ulong, CollectionChange> Changes => changes;
 
-    internal IEnumerable<(ulong Id, bool Subscribe)> BulkSubscriptions(ulong collectionId = 0)
+    internal void SetChangeIgnored(ReviewMod row, bool value)
     {
-        var yielded = new HashSet<ulong>();
-        HashSet<ulong> stillListed = null;
-        foreach (var (id, change) in changes)
+        foreach (var delta in row.Deltas)
         {
-            if (collectionId != 0 && collectionId != id)
-                continue;
-            foreach (var mod in change.Mods)
+            if (value)
+                ignoredChanges.Add(delta);
+            else
+                ignoredChanges.Remove(delta);
+        }
+        ReviewVersion++;
+    }
+
+    internal WorkshopMember FindReviewMod(ulong id)
+    {
+        foreach (var collection in collections)
+            foreach (var member in collection.Members)
+                if (!member.IsCollection && member.Id == id)
+                    return member;
+        foreach (var change in changes.Values)
+            foreach (var delta in change.Mods)
+                if (delta.Mod.Id == id)
+                    return delta.Mod;
+        return null;
+    }
+
+    internal IEnumerable<ReviewMod> ReviewMods(ulong collectionId = 0, bool dismissed = false)
+    {
+        var followedBy = new Dictionary<ulong, string>();
+        foreach (var collection in collections)
+            foreach (var member in collection.Members)
+                if (!member.IsCollection)
+                    followedBy.TryAdd(member.Id, collection.Title);
+
+        var deltas = changes.Where(entry => collectionId == 0 || entry.Key == collectionId)
+            .SelectMany(entry => entry.Value.Mods.Select(change => new ReviewDelta(entry.Key, change)))
+            .Where(delta => ignoredChanges.Contains(delta) == dismissed);
+        foreach (var group in deltas.GroupBy(delta => delta.Change.Mod.Id))
+        {
+            var entries = group.ToArray();
+            var added = entries.Any(delta => delta.Change.Before == null);
+            var removed = entries.Any(delta => delta.Change.After == null);
+            var mod = entries.FirstOrDefault(delta => delta.Change.After != null).Change.Mod ?? entries[0].Change.Mod;
+            var protection = removed ? followedBy.GetValueOrDefault(group.Key) : null;
+            bool? subscription = null;
+            if (!dismissed)
             {
-                var modId = mod.Mod.Id;
-                if (mod.Subscription is not { } subscribe || yielded.Contains(modId))
-                    continue;
-                if (subscribe ? IsIgnored(modId) : (stillListed ??= FollowedModIds()).Contains(modId))
-                    continue;
-                yielded.Add(modId);
-                yield return (modId, subscribe);
+                if (added && !IsIgnored(group.Key) && entries.Any(delta => delta.Change.Subscription == true))
+                    subscription = true;
+                else if (!added && removed && protection == null)
+                    subscription = false;
             }
+            var summary = string.Join(" · ", entries.Select(delta =>
+                $"{ChangeLabel(delta.Change)}: {changes[delta.CollectionId].After.Title}"));
+            yield return new(mod, entries, subscription, summary, protection);
         }
     }
 
-    private HashSet<ulong> FollowedModIds() => collections.SelectMany(collection => collection.Members)
-        .Where(member => !member.IsCollection).Select(member => member.Id).ToHashSet();
+    private static string ChangeLabel(ModChange change) => change.Before == null ? "Added"
+        : change.After == null ? "Removed"
+        : change.Before.Title != change.After.Title ? $"Renamed from {change.Before.Title}" : "Updated";
     internal bool IsChecking(ulong id) => requests.ContainsKey(id);
 
     internal string Progress(ulong id) => requests.GetValueOrDefault(id)?.Progress;
@@ -326,6 +372,8 @@ internal sealed class CollectionProfile
                 {
                     var change = CollectionChange.Between(Change(id)?.Before ?? previous, current);
                     Save(collections.Select(entry => entry.Id == id ? current : entry).ToArray());
+                    if (ignoredChanges.Count != 0)
+                        ignoredChanges.RemoveWhere(delta => delta.CollectionId == id && (change == null || !change.Mods.Contains(delta.Change)));
                     if (change == null)
                         changes.Remove(id);
                     else
@@ -377,6 +425,7 @@ internal sealed class CollectionProfile
             if (requests.TryGetValue(id, out var lookup))
                 lookup.DiscardResult = true;
             changes.Remove(id);
+            ignoredChanges.RemoveWhere(delta => delta.CollectionId == id);
             errors.Remove(id);
             return true;
         }
@@ -395,6 +444,7 @@ internal sealed class CollectionProfile
         collections = next;
         unfollowed = nextUnfollowed;
         entries = null;
+        ReviewVersion++;
     }
 
     private static void SaveFile<T>(string path, T next)

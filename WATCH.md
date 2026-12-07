@@ -63,3 +63,9 @@ The offline Mods header smoke harness does not need a Steamworks reference; addi
 In the installed Waylith assembly the Workshop link helper is `Verse.SteamUtility`, not `Verse.Steam.SteamUtility`.
 
 In the offline collection-menu smoke harness, use `MethodBase[]` when patching both methods and constructors. `PlayOneShotOnCamera` takes `(SoundDef, Map)` in the installed assembly, including the optional map argument.
+
+In the offline collection lookup smoke harness, `Widgets.TextField` takes a fourth `Regex` parameter. Capture `Text.Font` reads and writes in the harness to avoid initializing game fonts without Unity assets.
+
+Hashline patch anchors must be displayed in a targeted read; folded lines in edit previews are not usable anchors.
+
+For offline UI smoke tests, patch drawing helpers before their callers so the JIT cannot inline unpatched helpers that initialize Verse fonts.

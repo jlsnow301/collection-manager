@@ -14,12 +14,6 @@ internal sealed class CollectionsPage : Page
     private bool modsPageDrewShadow;
     private ulong selected;
     private Vector2 collectionsScroll;
-    private bool showingLookup;
-    private string input = "";
-    private string lastCheckedInput;
-    private string lookupMessage;
-    private long autoCheckAt;
-    private ulong checkingInput;
 
     internal CollectionsPage(Page_ModsConfig modsPage)
     {
@@ -27,6 +21,7 @@ internal sealed class CollectionsPage : Page
         pane = new CollectionPane(modsPage, profile);
         layer = modsPage.layer;
         closeOnCancel = true;
+        grayOutIfOtherDialogOpen = true;
     }
 
     public override Vector2 InitialSize => modsPage.InitialSize;
@@ -65,13 +60,12 @@ internal sealed class CollectionsPage : Page
             return;
         }
 
-        UpdateLookup();
         var item = SelectedEntry();
         pane.SetCollection(item.Followed ?? item.Preview);
         DrawToolbar(rect.width);
         const float dividerY = 40;
         Widgets.DrawLineHorizontal(0, dividerY, rect.width);
-        var top = showingLookup ? DrawLookup(dividerY + 9, rect.width) + 8 : dividerY + 14;
+        var top = dividerY + 14;
         var height = rect.height - top;
         if (height > 0)
         {
@@ -93,8 +87,8 @@ internal sealed class CollectionsPage : Page
         var reviewLabel = reviewCount == 0 ? "Review changes" : $"Review changes ({reviewCount})";
         if (Widgets.ButtonText(review, reviewLabel, active: reviewCount != 0))
             CollectionsIntegration.OpenChanges(profile, profile.Change(selected) != null ? selected : 0);
-        if (Widgets.ButtonText(add, showingLookup ? "Hide lookup" : "+ Add collection"))
-            showingLookup = !showingLookup;
+        if (Widgets.ButtonText(add, "+ Add collection"))
+            Find.WindowStack.Add(new CollectionLookupDialog(profile, SelectLookupResult));
         if (!pane.HasCollection)
             return;
 
@@ -193,74 +187,10 @@ internal sealed class CollectionsPage : Page
             profile.Follow(item.Id);
     }
 
-    private void UpdateLookup()
+    private void SelectLookupResult(ulong id)
     {
-        if (checkingInput == 0 || profile.IsChecking(checkingInput))
-            return;
-        if (input == lastCheckedInput)
-        {
-            lookupMessage = profile.Error(checkingInput);
-            if (lookupMessage == null)
-            {
-                Select(checkingInput);
-                showingLookup = false;
-                collectionsScroll = default;
-            }
-        }
-        checkingInput = 0;
-    }
-
-    private float DrawLookup(float y, float width)
-    {
-        Widgets.Label(new Rect(0, y, width, 24), "Steam collection URL or ID");
-        var fieldY = y + 25;
-        var nextInput = Widgets.TextField(new Rect(0, fieldY, width - 70, 29), input, 512);
-        if (nextInput != input)
-        {
-            input = nextInput;
-            lastCheckedInput = null;
-            lookupMessage = null;
-            autoCheckAt = Environment.TickCount64 + 450;
-        }
-        var check = Widgets.ButtonText(new Rect(width - 64, fieldY, 64, 29), "Check", active: checkingInput == 0);
-        if (checkingInput == 0)
-        {
-            if (check)
-            {
-                if (WorkshopCollections.TryParseId(input, out var requestedId))
-                    Check(requestedId);
-                else
-                    lookupMessage = "Enter a Steam Workshop collection URL or ID.";
-            }
-            else if (lastCheckedInput != input && Environment.TickCount64 >= autoCheckAt &&
-                input.Contains("://", StringComparison.Ordinal) && WorkshopCollections.TryParseId(input, out var id))
-            {
-                Check(id);
-            }
-        }
-        var status = profile.Progress(checkingInput) ?? lookupMessage;
-        var statusY = fieldY + 35;
-        return status == null ? statusY : DrawDetailLine(new Rect(0, 0, width, 0), statusY, status);
-    }
-
-    private void Check(ulong id)
-    {
-        lastCheckedInput = input;
-        lookupMessage = null;
-        if (profile.Get(id) != null)
-        {
-            Select(id);
-            lookupMessage = "You already follow this collection.";
-            return;
-        }
-        if (profile.GetUnfollowed(id) != null)
-        {
-            Select(id);
-            showingLookup = false;
-            return;
-        }
-        checkingInput = id;
-        profile.Check(id);
+        Select(id);
+        collectionsScroll = default;
     }
 
     private void DrawDetails(Rect rect, CollectionListEntry item)

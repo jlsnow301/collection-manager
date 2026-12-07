@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -233,7 +234,7 @@ public sealed class CollectionProfileTests
     }
 
     [TestMethod]
-    public void BulkChangesRespectScopeAndKeepSharedModsWithoutDuplicateRequests()
+    public void ReviewActionsRespectScopeAndKeepSharedModsWithoutDuplicateRequests()
     {
         var second = new WorkshopCollection(202, "Second", [Mod(3), Mod(6), Mod(7)]);
         var currentFirst = Original with { Members = [Mod(1), Mod(4), Mod(5), new(9, "Private mod", false, false)] };
@@ -248,9 +249,12 @@ public sealed class CollectionProfileTests
         restarted.Update();
         restarted.Changes[second.Id].Added.Should().Be(2);
         restarted.Changes[second.Id].NestedChanged.Should().BeTrue();
-        restarted.BulkSubscriptions(Original.Id).Should().BeEquivalentTo(new[] { (4UL, true), (2UL, false) });
-        restarted.BulkSubscriptions(second.Id).Should().BeEquivalentTo(new[] { (4UL, true), (8UL, true), (6UL, false), (7UL, false) });
-        restarted.BulkSubscriptions().Should().BeEquivalentTo(new[] { (4UL, true), (8UL, true), (2UL, false), (6UL, false), (7UL, false) });
+        Actions(restarted, Original.Id).Should().BeEquivalentTo(new[] { (4UL, true), (2UL, false) });
+        Actions(restarted, second.Id).Should().BeEquivalentTo(new[] { (4UL, true), (8UL, true), (6UL, false), (7UL, false) });
+        Actions(restarted).Should().BeEquivalentTo(new[] { (4UL, true), (8UL, true), (2UL, false), (6UL, false), (7UL, false) });
+        restarted.ReviewMods().Should().ContainSingle(row => row.Mod.Id == 4).Which.Summary
+            .Split(" · ").Should().BeEquivalentTo("Added: Original", "Added: Second");
+        restarted.ReviewMods(Original.Id).Single(row => row.Mod.Id == 3).Protection.Should().Be("Second");
     }
 
     [TestMethod]
@@ -271,8 +275,67 @@ public sealed class CollectionProfileTests
         change.Mods.Should().Equal(new ModChange(Mod(1), renamedMod), new ModChange(null, Mod(5)));
         change.Added.Should().Be(1);
         change.Removed.Should().Be(0);
-        profile.BulkSubscriptions().Should().Equal((5UL, true));
+        Actions(profile).Should().Equal((5UL, true));
     }
+
+    [TestMethod]
+    public void IgnoringOneChangeCanBeUndoneAndDoesNotHideLaterChanges()
+    {
+        FollowOriginal();
+        var snapshot = Changed;
+        var profile = new CollectionProfile(path, _ => Task.FromResult(snapshot));
+        profile.Update();
+
+        var removed = profile.ReviewMods().Single(row => row.Mod.Id == 3);
+        profile.SetChangeIgnored(removed, true);
+        Actions(profile).Should().Equal((4UL, true));
+        profile.ReviewMods(dismissed: true).Should().ContainSingle().Which.Mod.Id.Should().Be(3);
+
+        profile.SetChangeIgnored(removed, false);
+        Actions(profile).Should().Contain((3UL, false));
+        profile.SetChangeIgnored(removed, true);
+        snapshot = Original;
+        profile.Recheck(Original.Id);
+        profile.Update();
+        snapshot = Changed;
+        profile.Recheck(Original.Id);
+        profile.Update();
+
+        Actions(profile).Should().Contain((3UL, false));
+        profile.ReviewMods(dismissed: true).Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public void RemovingAWorkshopItemFromOneCollectionAndAddingItToAnotherNeverOffersUnsubscribe()
+    {
+        var moved = Mod(1);
+        var second = new WorkshopCollection(202, "Second", [Mod(7)]);
+        var firstSnapshot = Original;
+        var secondSnapshot = second;
+        var profile = new CollectionProfile(path, id => Task.FromResult(id == Original.Id ? firstSnapshot : secondSnapshot));
+        profile.Follow(Original.Id);
+        profile.Follow(second.Id);
+        profile.Update();
+        firstSnapshot = Original with { Members = [Mod(2), Mod(3)] };
+        secondSnapshot = second with { Members = [Mod(7), moved] };
+        profile.Recheck(Original.Id);
+        profile.Recheck(second.Id);
+        profile.Update();
+
+        var row = profile.ReviewMods().Should().ContainSingle().Which;
+        row.Subscription.Should().BeTrue();
+        row.Summary.Split(" · ").Should().BeEquivalentTo("Removed: Original", "Added: Second");
+        profile.ReviewMods(Original.Id).Should().ContainSingle().Which.Protection.Should().Be("Second");
+
+        profile.SetIgnored(moved.Id, true).Should().BeTrue();
+        Actions(profile).Should().BeEmpty();
+        profile.SetIgnored(moved.Id, false).Should().BeTrue();
+        Actions(profile).Should().Equal((moved.Id, true));
+    }
+
+    private static (ulong Id, bool Subscribe)[] Actions(CollectionProfile profile, ulong collectionId = 0) =>
+        profile.ReviewMods(collectionId).Where(row => row.Subscription.HasValue)
+            .Select(row => (row.Mod.Id, row.Subscription.Value)).ToArray();
 
     private CollectionProfile FollowOriginal()
     {

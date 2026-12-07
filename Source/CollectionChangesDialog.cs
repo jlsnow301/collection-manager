@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using Verse;
@@ -7,15 +8,19 @@ namespace Collections;
 
 internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong initiallySelected) : Window
 {
-    private static readonly Color AddedColor = new(0.42f, 0.78f, 0.46f);
-    private static readonly Color RemovedColor = new(0.95f, 0.46f, 0.46f);
-    private static readonly Color EmptyColor = new(0.29f, 0.31f, 0.33f);
-    private const float CollectionRowHeight = 53;
-    private const float ModRowHeight = 50;
+    private const float RowHeight = 48;
     private ulong selected = initiallySelected;
     private Vector2 collectionScroll;
     private Vector2 modScroll;
+    private readonly HashSet<ulong> excludedAdditions = new();
+    private readonly HashSet<ReviewDelta> selectedRemovals = new();
+    private readonly List<ReviewMod> subscriptions = new();
+    private readonly List<ReviewMod> unsubscriptions = new();
+    private readonly List<(string Heading, ReviewMod Mod, ulong IgnoredId)> rows = new();
+    private int renderedVersion = -1;
+    private bool managingIgnored;
     private string feedback;
+    private ReviewMod undoIgnore;
 
     public override Vector2 InitialSize => new(Math.Min(940, UI.screenWidth - 24), Math.Min(650, UI.screenHeight - 24));
 
@@ -24,6 +29,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         doCloseX = true;
         closeOnAccept = false;
         absorbInputAroundWindow = true;
+        grayOutIfOtherDialogOpen = true;
         base.PreOpen();
     }
 
@@ -31,167 +37,260 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     {
         var oldFont = Text.Font;
         Text.Font = GameFont.Medium;
-        Widgets.Label(new Rect(0, 0, rect.width - 30, 34), "Followed collection changes");
+        Widgets.Label(new Rect(0, 0, rect.width - 30, 32), "Followed collection changes");
         Text.Font = GameFont.Small;
+        DrawLabel(new Rect(0, 34, rect.width, 24), "Changes Steam Workshop subscriptions, not enabled mods or load order.");
 
-        var changes = profile.Changes;
-        if (changes.Count == 0)
-        {
-            Widgets.Label(new Rect(0, 42, rect.width, 26), "No changes to review.");
-        }
-        else
-        {
-            if (!changes.ContainsKey(selected))
-                Select(changes.First().Key);
-            var leftWidth = Math.Min(270, rect.width * 0.35f);
-            const float top = 46;
-            const float gap = 20;
-            var height = rect.height - top - 78;
-            Widgets.DrawLineVertical(leftWidth + gap / 2, top, height);
-            DrawCollections(new Rect(0, top, leftWidth, height));
-            DrawMods(new Rect(leftWidth + gap, top, rect.width - leftWidth - gap, height), changes[selected]);
-            DrawFooter(rect);
-        }
-
+        if (selected != 0 && profile.Change(selected) == null)
+            Select(0, managingIgnored);
+        var leftWidth = Math.Min(230, rect.width * 0.30f);
+        var bodyHeight = Math.Max(0, rect.height - 140);
+        Widgets.DrawLineVertical(leftWidth + 8, 62, bodyHeight);
+        DrawCollections(new Rect(0, 62, leftWidth, bodyHeight));
+        DrawReview(new Rect(leftWidth + 17, 62, rect.width - leftWidth - 17, bodyHeight));
+        DrawFooter(rect);
         Text.Font = oldFont;
     }
 
     private void DrawCollections(Rect pane)
     {
-        Widgets.Label(new Rect(pane.x, pane.y, pane.width, 25), "Changed collections");
-        var list = new Rect(pane.x, pane.y + 28, pane.width, pane.height - 28);
-        var entries = profile.Changes;
-        var content = ScrollContents(list, entries.Count, CollectionRowHeight, ref collectionScroll);
+        Widgets.Label(new Rect(pane.x, pane.y, pane.width, 24), "Collections");
+        var list = new Rect(pane.x, pane.y + 26, pane.width, Math.Max(0, pane.height - 26));
+        var content = ScrollContents(list, profile.Changes.Count + 1, ref collectionScroll);
         Widgets.BeginScrollView(list, ref collectionScroll, content);
-        var rowY = 0f;
-        foreach (var (id, change) in entries)
+        DrawCollectionChoice(new Rect(0, 0, content.width, RowHeight), 0, $"All updated ({profile.Changes.Count})", null);
+        var y = RowHeight;
+        foreach (var (id, change) in profile.Changes)
         {
-            var row = new Rect(0, rowY, content.width, CollectionRowHeight - 3);
-            rowY += CollectionRowHeight;
-            if (row.yMax < collectionScroll.y || row.y > collectionScroll.y + list.height)
-                continue;
-            if (id == selected)
-                Widgets.DrawHighlightSelected(row);
-            var title = new Rect(4, row.y + 2, row.width - 8, 24);
-            Widgets.Label(title, change.After.Title.Truncate(title.width));
-            DrawDiff(new Rect(4, row.y + 24, row.width - 8, 22), change);
-            TooltipHandler.TipRegion(row, change.After.Title);
-            if (Widgets.ButtonInvisible(row))
-                Select(id);
+            var row = new Rect(0, y, content.width, RowHeight);
+            y += RowHeight;
+            if (row.yMax >= collectionScroll.y && row.y <= collectionScroll.y + list.height)
+                DrawCollectionChoice(row, id, change.After.Title, $"+{change.Added} added   −{change.Removed} removed");
         }
         Widgets.EndScrollView();
     }
 
-    private void DrawMods(Rect pane, CollectionChange change)
+    private void DrawCollectionChoice(Rect row, ulong id, string label, string summary)
     {
-        var title = new Rect(pane.x, pane.y, pane.width, 25);
-        Widgets.Label(title, change.After.Title.Truncate(title.width));
-        TooltipHandler.TipRegion(title, change.After.Title);
-        var y = pane.y + 27;
-        if (change.Details is { Length: > 0 } details)
+        if (!managingIgnored && selected == id)
+            Widgets.DrawHighlightSelected(row);
+        DrawLabel(new Rect(5, row.y + 1, row.width - 10, 23), label);
+        if (summary != null)
+            Widgets.Label(new Rect(5, row.y + 23, row.width - 10, 23), summary);
+        if (Widgets.ButtonInvisible(row))
+            Select(id);
+    }
+
+    private void DrawReview(Rect pane)
+    {
+        RefreshRows();
+        subscriptions.Clear();
+        unsubscriptions.Clear();
+        var online = CollectionsIntegration.SteamOnline;
+        var selectAll = !managingIgnored && Widgets.ButtonText(new Rect(pane.x, pane.y, 133, 26), "Select all eligible", active: online);
+        var clear = !managingIgnored && Widgets.ButtonText(new Rect(pane.x + 139, pane.y, 108, 26), "Clear selection", active: online);
+        if (managingIgnored)
+            DrawLabel(new Rect(pane.x, pane.y, pane.width, 26), profile.IgnoreLoadError ?? "Ignored changes and mods");
+
+        var list = new Rect(pane.x, pane.y + 32, pane.width, Math.Max(0, pane.height - 32));
+        var content = ScrollContents(list, rows.Count, ref modScroll);
+        Widgets.BeginScrollView(list, ref modScroll, content);
+        for (var i = 0; i < rows.Count; i++)
         {
-            var detailRect = new Rect(pane.x, y, pane.width, 24);
-            Widgets.Label(detailRect, details.Truncate(detailRect.width));
-            TooltipHandler.TipRegion(detailRect, details);
-            y += 25;
+            var row = new Rect(0, i * RowHeight, content.width, RowHeight);
+            var visible = row.yMax >= modScroll.y && row.y <= modScroll.y + list.height;
+            var (heading, mod, ignoredId) = rows[i];
+            if (mod != null)
+                DrawMod(row, mod, visible, online, selectAll, clear);
+            else if (visible)
+            {
+                DrawLabel(new Rect(3, row.y + 10, row.width - (ignoredId == 0 ? 6 : 102), 26), heading);
+                if (ignoredId != 0 && Widgets.ButtonText(new Rect(row.xMax - 93, row.y + 10, 93, 27), "Unignore"))
+                    SetIgnoredMod(ignoredId, false);
+            }
         }
-        if (change.Mods.Count == 0)
+        Widgets.EndScrollView();
+    }
+
+    private void RefreshRows()
+    {
+        if (renderedVersion == profile.ReviewVersion)
+            return;
+        renderedVersion = profile.ReviewVersion;
+        rows.Clear();
+        if (managingIgnored)
         {
-            Widgets.Label(new Rect(pane.x, y, pane.width, 26), "No individual mod changes.");
+            rows.Add(("Ignored changes · this session", null, 0));
+            foreach (var mod in profile.ReviewMods(dismissed: true))
+                rows.Add((null, mod, 0));
+            if (rows.Count == 1)
+                rows.Add(("No ignored changes.", null, 0));
+            rows.Add(("Always ignored additions", null, 0));
+            if (profile.IgnoredMods.Count == 0)
+                rows.Add(("No mods are always ignored.", null, 0));
+            foreach (var id in profile.IgnoredMods.Order())
+                rows.Add((profile.FindReviewMod(id)?.Title ?? $"Workshop item {id}", null, id));
             return;
         }
 
-        var list = new Rect(pane.x, y, pane.width, pane.yMax - y);
-        var content = ScrollContents(list, change.Mods.Count, ModRowHeight, ref modScroll);
-        Widgets.BeginScrollView(list, ref modScroll, content);
-        var first = (int)(modScroll.y / ModRowHeight);
-        var end = Math.Min(change.Mods.Count, (int)MathF.Ceiling((modScroll.y + list.height) / ModRowHeight));
-        for (var i = first; i < end; i++)
-            DrawMod(new Rect(0, i * ModRowHeight, content.width, ModRowHeight - 2), change.Mods[i]);
-        Widgets.EndScrollView();
+        var groups = profile.ReviewMods(selected).ToLookup(mod => mod.Deltas[0].CollectionId);
+        foreach (var (id, change) in profile.Changes)
+        {
+            if (selected != 0 && id != selected)
+                continue;
+            rows.Add((change.Details.Length == 0 ? change.After.Title : $"{change.After.Title} · {change.Details}", null, 0));
+            foreach (var mod in groups[id])
+                rows.Add((null, mod, 0));
+            if (selected != 0 && !groups.Contains(id) && change.Mods.Count != 0)
+                rows.Add(("No mod changes left in this view.", null, 0));
+        }
+        if (rows.Count == 0)
+            rows.Add(("No collection changes to review.", null, 0));
     }
 
-    private static void DrawMod(Rect row, ModChange change)
+    private void DrawMod(Rect row, ReviewMod mod, bool visible, bool online, bool selectAll, bool clear)
     {
-        var mod = change.Mod;
-        var label = change.Before == null ? "Added" : change.After == null ? "Removed" : "Updated";
-        var color = change.Before == null ? AddedColor : change.After == null ? RemovedColor : EmptyColor;
-        Widgets.DrawBoxSolid(new Rect(row.x, row.y + 3, 3, row.height - 6), color);
-        var title = new Rect(row.x + 9, row.y + 2, row.width - 130, 24);
-        Widgets.Label(title, mod.Title.Truncate(title.width));
-        var detail = change.After is { Available: false } ? $"{label} · Unavailable" : label;
-        if (change.Before != null && change.After != null && change.Before.Title != change.After.Title)
-            detail += $" · Previously: {change.Before.Title}";
-        var action = new Rect(row.xMax - 116, row.y + 10, 116, 28);
-        if (change.Subscription is { } subscribe)
+        var id = mod.Mod.Id;
+        var pending = mod.Subscription.HasValue ? CollectionsIntegration.PendingSubscription(id) : null;
+        var eligible = online && mod.Subscription is { } direction && pending == null && CollectionsIntegration.IsSubscribed(id) != direction;
+        if (!visible && !eligible)
+            return;
+        if (eligible)
         {
-            var pending = CollectionsIntegration.PendingSubscription(mod.Id);
-            var online = CollectionsIntegration.SteamOnline;
-            var satisfied = online && CollectionsIntegration.IsSubscribed(mod.Id) == subscribe;
-            var actionLabel = subscribe ? "Subscribe" : "Unsubscribe";
-            if (Widgets.ButtonText(action, pending ?? (!online ? "Steam offline" : satisfied ? (subscribe ? "Subscribed" : "Not subscribed") : actionLabel),
-                active: online && pending == null && !satisfied))
-                CollectionsIntegration.SetSubscription(mod.Id, subscribe);
-            if (!satisfied && CollectionsIntegration.SubscriptionError(mod.Id) is { } error)
-                detail += $" · {error}";
+            var subscribe = mod.Subscription.Value;
+            var wasChosen = subscribe ? !excludedAdditions.Contains(id) : mod.Deltas.Any(selectedRemovals.Contains);
+            var chosen = selectAll || !clear && wasChosen;
+            if (visible)
+                Widgets.Checkbox(2, row.y + 13, ref chosen, size: 18);
+            if (chosen != wasChosen || clear)
+            {
+                if (subscribe)
+                {
+                    if (chosen) excludedAdditions.Remove(id); else excludedAdditions.Add(id);
+                }
+                else
+                    foreach (var delta in mod.Deltas)
+                    {
+                        if (chosen) selectedRemovals.Add(delta); else selectedRemovals.Remove(delta);
+                    }
+            }
+            if (chosen)
+                (subscribe ? subscriptions : unsubscriptions).Add(mod);
         }
-        var subtitle = new Rect(title.x, row.y + 24, title.width, 23);
-        Widgets.Label(subtitle, detail.Truncate(subtitle.width));
-        TooltipHandler.TipRegion(new Rect(title.x, row.y, title.width, row.height), $"{mod.Title}\n{detail}");
+        if (!visible)
+            return;
+
+        var status = managingIgnored ? mod.Summary : RowStatus(mod, online, eligible, pending);
+        DrawLabel(new Rect(26, row.y + 1, row.width - 126, 22), mod.Mod.Title);
+        DrawLabel(new Rect(26, row.y + 23, row.width - 126, 22), status);
+        if (!Widgets.ButtonText(new Rect(row.xMax - 93, row.y + 10, 93, 27), managingIgnored ? "Restore" : "Ignore…"))
+            return;
+        if (managingIgnored)
+            IgnoreChange(mod, false);
+        else
+        {
+            var options = new List<FloatMenuOption> { new("Ignore this change", () => IgnoreChange(mod, true)) };
+            if (mod.Deltas.Any(delta => delta.Change.Before == null) && profile.IgnoreLoadError == null && !profile.IsIgnored(id))
+                options.Add(new("Always ignore additions for this mod", () => SetIgnoredMod(id, true)));
+            Find.WindowStack.Add(new FloatMenu(options));
+        }
+    }
+
+    private string RowStatus(ReviewMod mod, bool online, bool eligible, string pending)
+    {
+        var status = mod.Subscription is { } subscribe
+            ? pending ?? (!online ? "Steam offline" : eligible ? subscribe ? "Subscribe" : "Unsubscribe"
+                : subscribe ? "Already subscribed" : "Already unsubscribed")
+            : mod.Protection is { } collection ? $"Kept; still in {collection}"
+            : mod.Deltas.Any(delta => delta.Change.Before == null) && profile.IsIgnored(mod.Mod.Id) ? "Always ignored"
+            : !mod.Mod.Available ? "Unavailable" : null;
+        if (eligible && CollectionsIntegration.SubscriptionError(mod.Mod.Id) is { } error)
+            status = $"{status} failed: {error}";
+        return status == null ? mod.Summary : $"{status} · {mod.Summary}";
     }
 
     private void DrawFooter(Rect rect)
     {
-        var y = rect.yMax - 68;
-        var online = CollectionsIntegration.SteamOnline;
-        var hint = online ? feedback ?? "Bulk actions skip ignored additions and mods still in followed collections." : "Steam is offline. Subscription changes are unavailable.";
-        var hintRect = new Rect(0, y, rect.width, 28);
-        Widgets.Label(hintRect, hint.Truncate(hintRect.width));
-        TooltipHandler.TipRegion(hintRect, hint);
-        var allWidth = Math.Min(235, rect.width / 2 - 5);
-        var selectedWidth = Math.Min(204, rect.width / 2 - 5);
-        if (Widgets.ButtonText(new Rect(0, y + 31, allWidth, 30), "Apply all collections", active: online))
-            Apply(0);
-        if (Widgets.ButtonText(new Rect(rect.width - selectedWidth, y + 31, selectedWidth, 30), "Apply this collection", active: online))
-            Apply(selected);
+        var y = rect.yMax - 65;
+        var hint = feedback ?? (!CollectionsIntegration.SteamOnline ? "Steam is offline. You can still ignore changes." : null);
+        if (hint != null)
+            DrawLabel(new Rect(0, y, rect.width - 82, 26), hint);
+        if (undoIgnore is { } ignored && Widgets.ButtonText(new Rect(rect.width - 76, y, 76, 26), "Undo"))
+            IgnoreChange(ignored, false);
+
+        var buttonWidth = Math.Min(172, (rect.width - 24) / 4);
+        var button = new Rect(0, y + 31, buttonWidth, 30);
+        if (Widgets.ButtonText(button, managingIgnored ? "Back to changes" : "Manage ignored mods"))
+            Select(selected, !managingIgnored);
+        if (!managingIgnored)
+        {
+            button.x = rect.width - 3 * buttonWidth - 12;
+            if (Widgets.ButtonText(button, $"Subscribe to {subscriptions.Count}", active: subscriptions.Count > 0))
+                Apply(subscriptions, true);
+            button.x += buttonWidth + 6;
+            if (Widgets.ButtonText(button, $"Unsubscribe from {unsubscriptions.Count}…", active: unsubscriptions.Count > 0))
+                ConfirmUnsubscribe();
+        }
+        button.x = rect.width - buttonWidth;
+        if (Widgets.ButtonText(button, "Close"))
+            Close();
     }
 
-    private void Apply(ulong collectionId)
+    private void ConfirmUnsubscribe()
+    {
+        var scope = selected;
+        var confirmed = unsubscriptions.SelectMany(mod => mod.Deltas).ToHashSet();
+        var names = string.Join("\n", unsubscriptions.Select(mod => $"• {mod.Mod.Title}"));
+        Find.WindowStack.Add(new Dialog_MessageBox($"Unsubscribe from these Workshop mods?\n\n{names}",
+            "Unsubscribe", () => Apply(profile.ReviewMods(scope).Where(mod => mod.Subscription == false && mod.Deltas.Any(confirmed.Contains)), false),
+            "Cancel", buttonADestructive: true) { closeOnAccept = false });
+    }
+
+    private void Apply(IEnumerable<ReviewMod> mods, bool subscribe)
     {
         var queued = 0;
-        foreach (var (id, subscribe) in profile.BulkSubscriptions(collectionId))
-            if (CollectionsIntegration.SetSubscription(id, subscribe))
+        foreach (var mod in mods)
+            if (CollectionsIntegration.SetSubscription(mod.Mod.Id, subscribe))
                 queued++;
-        feedback = queued == 0 ? "No eligible subscription requests started. Check the mod rows for status." : $"{queued} Steam request(s) started. Check the mod rows for status.";
+        feedback = queued == 0 ? "No Workshop requests started. Check the mod rows for status."
+            : $"Started {queued} Workshop request(s). Check the mod rows for status.";
+        undoIgnore = null;
     }
 
-    private void Select(ulong id)
+    private void SetIgnoredMod(ulong id, bool ignored)
     {
-        if (selected == id)
+        feedback = profile.SetIgnored(id, ignored) ? ignored ? "Future additions will be ignored." : "Future additions will be shown."
+            : "Could not save ignored mods.";
+        undoIgnore = null;
+    }
+
+    private void IgnoreChange(ReviewMod mod, bool ignored)
+    {
+        profile.SetChangeIgnored(mod, ignored);
+        undoIgnore = ignored ? mod : null;
+        feedback = ignored ? $"Ignored this change: {mod.Mod.Title}" : $"Restored change: {mod.Mod.Title}";
+    }
+
+    private void Select(ulong id, bool showIgnored = false)
+    {
+        if (selected == id && managingIgnored == showIgnored)
             return;
         selected = id;
+        managingIgnored = showIgnored;
+        renderedVersion = -1;
         modScroll = default;
-        feedback = null;
     }
 
-    private static Rect ScrollContents(Rect list, int count, float rowHeight, ref Vector2 scroll)
+    private static void DrawLabel(Rect rect, string label)
     {
-        var height = count * rowHeight;
+        Widgets.Label(rect, label.Truncate(rect.width));
+        TooltipHandler.TipRegion(rect, label);
+    }
+
+    private static Rect ScrollContents(Rect list, int count, ref Vector2 scroll)
+    {
+        var height = count * RowHeight;
         scroll.y = Math.Clamp(scroll.y, 0, Math.Max(0, height - list.height));
         return new Rect(0, 0, list.width - 16, height);
-    }
-
-    private static void DrawDiff(Rect row, CollectionChange change)
-    {
-        Widgets.Label(new Rect(row.x, row.y, row.width - 39, row.height), $"+{change.Added}  −{change.Removed}");
-        const int blocks = 5;
-        var total = change.Added + change.Removed;
-        var filled = Math.Min(blocks, total);
-        var added = total == 0 ? 0 : (int)MathF.Round(filled * (float)change.Added / total);
-        if (change.Added > 0 && change.Removed > 0)
-            added = Math.Clamp(added, 1, filled - 1);
-        for (var i = 0; i < blocks; i++)
-            Widgets.DrawBoxSolid(new Rect(row.xMax - 39 + 8 * i, row.y + 7, 6, 9),
-                i < added ? AddedColor : i < filled ? RemovedColor : EmptyColor);
     }
 }
