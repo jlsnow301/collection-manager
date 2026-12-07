@@ -11,6 +11,14 @@ This project targets RimWorld 1.7 (Waylith). Use the installed 1.7 assemblies as
 
 Run an LF-normalized copy of `rwapi.sh` beside its extractor with `HOME` set and `RW_GAME_DLL` pointing to Waylith’s install-root `Assembly-CSharp.dll`. Check that `doctor` identifies that DLL and the extractor. Invoke the installed `ilspycmd.cmd` via PowerShell or Python. Specify a NuGet source when fetching tools. For offline patch smoke tests, use a temporary `net10.0` console project, not `dotnet run --file`, to avoid NativeAOT and linker package restores.
 
+## Integrated verification handoff
+
+Build Release against the game reference declared in `Source/Collections.csproj` before accepting an installed-API smoke result. In the handoff, distinguish that compile result from the installed Waylith API check (assembly version, declaring type, and signature). A permissive harness shim does not establish either contract.
+
+For offline replays, record which game-owned state the fixture supplies and which native behavior it replaces. For the Mods-page Workshop scope, seed `WorkshopItems.subbedItems` with `WorkshopItem_Mod` entries whose IDs and roots match the mod rows, then call `ModLister.RebuildModList` with the production postfix active. Seeding mod rows alone does not exercise Workshop identity.
+
+Record first-pass failures caused by an API-reference mismatch or missing fixture state separately from product defects. At the next audit, count recurrences in those two categories across five terminal slices; report how many slices were observed if fewer are available.
+
 ## Harmony verification
 
 For every new or changed patch, confirm the declaring type and exact parameter list against the installed build. Follow forwarded types to their defining DLL.

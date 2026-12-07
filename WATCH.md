@@ -2,6 +2,16 @@ When opening the repo in Explorer from Bash via PowerShell, `\"` is not a PowerS
 
 Do not source the normalized script through `/dev/fd`: it locates the extractor relative to `BASH_SOURCE`. For Steam library discovery on Windows, use Python `winreg` and parse `libraryfolders.vdf` rather than embedding a quoted regex in PowerShell from Bash.
 
+Do not run the checked-in CRLF `rwapi.sh` directly from Bash on Windows; it fails before `doctor` with `$'\r': command not found`. Use the LF copy beside the extractor as prescribed by the local modding skill, or invoke the built `rwapi.dll` against the installed Waylith assembly.
+
+Use Bash syntax for temporary artifact paths when running `dotnet test` through Bash on Windows. `$env:TEMP` is PowerShell syntax; Bash can use `${TEMP:-${TMPDIR:-/tmp}}`.
+
+For out-of-tree verification projects that compile `Source/**/*.cs`, exclude `Source/obj` and `Source/bin` explicitly so generated attributes are not compiled twice. Compile against the repo's game reference as well as checking installed Waylith signatures; the older reference requires a `List<FloatMenuOption>` for the `FloatMenu` constructor.
+
+`Source/Collections.csproj` sets its own `OutputPath`. To isolate a verification build, pass an explicit temporary `-p:OutputPath=...`; `--artifacts-path` alone can still emit into `Assemblies/`.
+
+For the offline Mods-page smoke, seed the installed Waylith `WorkshopItems.subbedItems` cache with `WorkshopItem_Mod` IDs and matching roots, then call `ModLister.RebuildModList` with the production postfix active. Seeding only `ModLister` rows leaves Workshop identity unknown and hides Workshop rows in filtered scope.
+
 `dotnet tool install ilspycmd --tool-path` produced a `.cmd` shim on this Windows SDK rather than an `.exe`. Invoke it through Python `subprocess` or PowerShell; non-ASCII decompiler output can use the Windows code page.
 
 `Page_ModsConfig.DoBottomButtons` shares its name with an inherited `Page` method. Runtime probes using reflection need `BindingFlags.DeclaredOnly` or the exact `Rect` parameter list.
@@ -18,15 +28,9 @@ Hashline range replacement can reject a valid patch when the final body line mat
 
 Inspect forwarded Steamworks types directly in the installed `com.rlabrecque.steamworks.net.dll`; ILSpy cannot decompile them from `Assembly-CSharp.dll`.
 
-Hashline block replacements use `PUT N*:` without an equals sign.
-
-The installed 1.7 search widget is `RimWorld.QuickSearchWidget`, not `Verse.QuickSearchWidget`.
-
 PowerShell display probes can return no text when `exit 0` runs before the formatter flushes. Emit explicit strings for screen bounds and process counts.
 
 Waylith declares `SteamUtility` in `Verse`, not `Verse.Steam`; use `Verse.SteamUtility` when decompiling Workshop link behavior.
-
-A C# primary constructor parameter is not an instance member. Expose the native page through an explicit member before accessing it from the nested details window.
 
 For offline UI geometry checks, reference the installed `UnityStubs.dll`; Waylith defines `UnityEngine.Rect` there and does not ship `UnityEngine.CoreModule.dll`.
 
@@ -60,12 +64,10 @@ For the offline Harmony smoke test, `UIRoot_Entry.UIRootUpdate` is declared in `
 
 The offline Mods header smoke harness does not need a Steamworks reference; adding `Steamworks.NET.dll` from the Waylith install root fails because that file is not there.
 
-In the installed Waylith assembly the Workshop link helper is `Verse.SteamUtility`, not `Verse.Steam.SteamUtility`.
-
 In the offline collection-menu smoke harness, use `MethodBase[]` when patching both methods and constructors. `PlayOneShotOnCamera` takes `(SoundDef, Map)` in the installed assembly, including the optional map argument.
 
 In the offline collection lookup smoke harness, `Widgets.TextField` takes a fourth `Regex` parameter. Capture `Text.Font` reads and writes in the harness to avoid initializing game fonts without Unity assets.
 
-Hashline patch anchors must be displayed in a targeted read; folded lines in edit previews are not usable anchors.
-
 For offline UI smoke tests, patch drawing helpers before their callers so the JIT cannot inline unpatched helpers that initialize Verse fonts.
+
+Orca orchestration uses `inbox` or the wake's `check` command, not `mail`. `worker-show` accepts `--dispatch` without `--run`. For `history://` transcript detail, use `omit`, not `none`.
