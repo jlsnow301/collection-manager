@@ -2,3 +2,5 @@
 /Source/obj/
 /Tests/bin/
 /Tests/obj/
+/Tests/TestResults/
+/Source/.claude/
