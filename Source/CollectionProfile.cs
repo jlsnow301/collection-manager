@@ -84,10 +84,13 @@ internal readonly record struct CollectionListEntry(ulong Id, string Title, Work
 
 internal sealed class CollectionProfile
 {
+    private sealed record SavedSnapshot(string Title, WorkshopMember[] Members);
     private sealed record SavedCollection(ulong Id, string Title, WorkshopMember[] Members,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unfollowed = false)
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unfollowed = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SavedSnapshot Reviewed = null)
     {
         internal WorkshopCollection Snapshot() => new(Id, Title, Members);
+        internal WorkshopCollection ReviewedSnapshot() => new(Id, Reviewed.Title, Reviewed.Members);
     }
 
     private sealed class Lookup(bool follow)
@@ -107,11 +110,13 @@ internal sealed class CollectionProfile
     private IReadOnlyList<CollectionListEntry> entries;
     private readonly Dictionary<ulong, string> errors = new();
     private readonly Dictionary<ulong, CollectionChange> changes = new();
+    private Dictionary<ulong, WorkshopCollection> reviewed = new();
+    private readonly HashSet<ulong> pendingAnnouncements = new();
     private readonly HashSet<ReviewDelta> ignoredChanges = new();
     internal int ReviewVersion { get; private set; }
+    internal long IgnoreVersion { get; private set; }
     private WorkshopCollection[] collections = [];
     private WorkshopCollection[] unfollowed = [];
-    private int newAnnouncements;
 
     internal CollectionProfile(string path, Func<ulong, Task<WorkshopCollection>> fetch = null)
     {
@@ -122,12 +127,17 @@ internal sealed class CollectionProfile
         {
             using var file = File.OpenRead(path);
             var saved = JsonSerializer.Deserialize<SavedCollection[]>(file) ?? throw new JsonException();
-            if (saved.Any(entry => entry?.Title == null || entry.Id == 0 || entry.Members == null ||
-                entry.Members.Any(member => member?.Title == null || member.Id == 0)) ||
+            if (saved.Any(entry => entry == null || entry.Id == 0 || !ValidSnapshot(entry.Title, entry.Members) ||
+                entry.Reviewed is { } baseline && !ValidSnapshot(baseline.Title, baseline.Members)) ||
                 saved.Select(entry => entry.Id).Distinct().Count() != saved.Length)
                 throw new JsonException();
             collections = saved.Where(entry => !entry.Unfollowed).Select(entry => entry.Snapshot()).ToArray();
             unfollowed = saved.Where(entry => entry.Unfollowed).Select(entry => entry.Snapshot()).ToArray();
+            reviewed = saved.Where(entry => !entry.Unfollowed).ToDictionary(entry => entry.Id,
+                entry => entry.Reviewed == null ? entry.Snapshot() : entry.ReviewedSnapshot());
+            foreach (var collection in collections)
+                if (CollectionChange.Between(reviewed[collection.Id], collection) is { } change)
+                    changes.Add(collection.Id, change);
         }
         catch (FileNotFoundException)
         {
@@ -157,6 +167,7 @@ internal sealed class CollectionProfile
     internal string LoadError { get; }
     internal string IgnoreLoadError { get; }
     internal bool IsIgnored(ulong id) => ignored.Contains(id);
+    internal bool AllowsSubscription(ulong id) => IgnoreLoadError == null && !IsIgnored(id);
     internal IReadOnlyCollection<ulong> IgnoredMods => ignored;
 
     internal bool SetIgnored(ulong id, bool value)
@@ -168,6 +179,7 @@ internal sealed class CollectionProfile
         try
         {
             SaveFile(ignoredPath, ignored);
+            IgnoreVersion++;
             ReviewVersion++;
             return true;
         }
@@ -189,6 +201,50 @@ internal sealed class CollectionProfile
     internal string Error(ulong id) => errors.GetValueOrDefault(id);
     internal CollectionChange Change(ulong id) => changes.GetValueOrDefault(id);
     internal IReadOnlyDictionary<ulong, CollectionChange> Changes => changes;
+    internal bool MarkReviewed(IReadOnlyList<WorkshopCollection> snapshots, bool all, out bool stale)
+    {
+        stale = false;
+        if (snapshots == null || snapshots.Count == 0 || all && snapshots.Count != changes.Count ||
+            !all && snapshots.Count != 1)
+        {
+            stale = true;
+            return false;
+        }
+
+        var baselines = new Dictionary<ulong, WorkshopCollection>(snapshots.Count);
+        foreach (var snapshot in snapshots)
+        {
+            if (snapshot == null || !changes.TryGetValue(snapshot.Id, out var change) ||
+                !ReferenceEquals(change.After, snapshot) || !ReferenceEquals(Get(snapshot.Id), snapshot) ||
+                !baselines.TryAdd(snapshot.Id, snapshot))
+            {
+                stale = true;
+                return false;
+            }
+        }
+        if (all && changes.Keys.Any(id => !baselines.ContainsKey(id)))
+        {
+            stale = true;
+            return false;
+        }
+
+        try
+        {
+            Save(collections, baselineOverrides: baselines);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        foreach (var id in baselines.Keys)
+        {
+            changes.Remove(id);
+            pendingAnnouncements.Remove(id);
+            ignoredChanges.RemoveWhere(delta => delta.CollectionId == id);
+        }
+        return true;
+    }
 
     internal void SetChangeIgnored(ReviewMod row, bool value)
     {
@@ -236,7 +292,7 @@ internal sealed class CollectionProfile
             bool? subscription = null;
             if (!dismissed)
             {
-                if (added && !IsIgnored(group.Key) && entries.Any(delta => delta.Change.Subscription == true))
+                if (added && AllowsSubscription(group.Key) && entries.Any(delta => delta.Change.Subscription == true))
                     subscription = true;
                 else if (!added && removed && protection == null)
                     subscription = false;
@@ -368,18 +424,21 @@ internal sealed class CollectionProfile
                         entries = null;
                     }
                 }
-                else if (previous.Title != current.Title || !previous.Members.AsSpan().SequenceEqual(current.Members))
+                else if (!SameSnapshot(previous, current))
                 {
-                    var change = CollectionChange.Between(Change(id)?.Before ?? previous, current);
+                    var change = CollectionChange.Between(reviewed[id], current);
                     Save(collections.Select(entry => entry.Id == id ? current : entry).ToArray());
                     if (ignoredChanges.Count != 0)
                         ignoredChanges.RemoveWhere(delta => delta.CollectionId == id && (change == null || !change.Mods.Contains(delta.Change)));
                     if (change == null)
+                    {
                         changes.Remove(id);
+                        pendingAnnouncements.Remove(id);
+                    }
                     else
                     {
                         changes[id] = change;
-                        newAnnouncements++;
+                        pendingAnnouncements.Add(id);
                     }
                 }
             }
@@ -410,8 +469,8 @@ internal sealed class CollectionProfile
     {
         if (requests.Count != 0)
             return 0;
-        var count = newAnnouncements;
-        newAnnouncements = 0;
+        var count = pendingAnnouncements.Count;
+        pendingAnnouncements.Clear();
         return count;
     }
 
@@ -425,6 +484,7 @@ internal sealed class CollectionProfile
             if (requests.TryGetValue(id, out var lookup))
                 lookup.DiscardResult = true;
             changes.Remove(id);
+            pendingAnnouncements.Remove(id);
             ignoredChanges.RemoveWhere(delta => delta.CollectionId == id);
             errors.Remove(id);
             return true;
@@ -436,16 +496,28 @@ internal sealed class CollectionProfile
         }
     }
 
-    private void Save(WorkshopCollection[] next, WorkshopCollection[] nextUnfollowed = null)
+    private void Save(WorkshopCollection[] next, WorkshopCollection[] nextUnfollowed = null,
+        IReadOnlyDictionary<ulong, WorkshopCollection> baselineOverrides = null)
     {
         nextUnfollowed ??= unfollowed;
-        SaveFile(path, next.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members))
+        var nextReviewed = next.ToDictionary(entry => entry.Id, entry =>
+            baselineOverrides?.GetValueOrDefault(entry.Id) ?? reviewed.GetValueOrDefault(entry.Id) ?? entry);
+        SaveFile(path, next.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members,
+                Reviewed: SameSnapshot(nextReviewed[entry.Id], entry) ? null
+                    : new(nextReviewed[entry.Id].Title, nextReviewed[entry.Id].Members)))
             .Concat(nextUnfollowed.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members, Unfollowed: true))));
         collections = next;
         unfollowed = nextUnfollowed;
+        reviewed = nextReviewed;
         entries = null;
         ReviewVersion++;
     }
+
+    private static bool ValidSnapshot(string title, WorkshopMember[] members) => title != null && members != null &&
+        members.All(member => member?.Title != null && member.Id != 0);
+
+    private static bool SameSnapshot(WorkshopCollection left, WorkshopCollection right) => left.Id == right.Id &&
+        left.Title == right.Title && left.Members.AsSpan().SequenceEqual(right.Members);
 
     private static void SaveFile<T>(string path, T next)
     {

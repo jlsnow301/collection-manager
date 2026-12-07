@@ -113,6 +113,7 @@ public sealed class CollectionProfileTests
         var nextBoot = new CollectionProfile(path, _ => Task.FromResult(Changed));
         nextBoot.Update();
         nextBoot.Get(Original.Id).Title.Should().Be(Changed.Title);
+        nextBoot.Changes[Original.Id].After.Members.Should().Equal(Changed.Members);
         nextBoot.TakeAnnouncements().Should().Be(0);
     }
 
@@ -138,12 +139,17 @@ public sealed class CollectionProfileTests
     {
         var profile = FollowOriginal();
         profile.SetIgnored(2, true).Should().BeTrue();
+        var version = profile.IgnoreVersion;
+        profile.SetIgnored(2, true).Should().BeTrue();
+        profile.IgnoreVersion.Should().Be(version);
 
         var restarted = new CollectionProfile(path, _ => Task.FromResult(Changed));
         restarted.Update();
         restarted.IsIgnored(2).Should().BeTrue();
         restarted.IsIgnored(4).Should().BeFalse();
         restarted.SetIgnored(2, false).Should().BeTrue();
+        restarted.IgnoreVersion.Should().Be(1);
+        restarted.AllowsSubscription(2).Should().BeTrue();
 
         new CollectionProfile(path, _ => Task.FromResult(Changed)).IsIgnored(2).Should().BeFalse();
     }
@@ -152,10 +158,30 @@ public sealed class CollectionProfileTests
     public void FailedIgnoreSaveKeepsPreviousState()
     {
         var profile = FollowOriginal();
+        var initialVersion = profile.IgnoreVersion;
+        var initialReviewVersion = profile.ReviewVersion;
         Directory.CreateDirectory(Path.ChangeExtension(path, ".ignored.json.tmp"));
 
         profile.SetIgnored(2, true).Should().BeFalse();
         profile.IsIgnored(2).Should().BeFalse();
+        profile.AllowsSubscription(2).Should().BeTrue();
+        profile.IgnoreVersion.Should().Be(initialVersion);
+        profile.ReviewVersion.Should().Be(initialReviewVersion);
+    }
+
+    [TestMethod]
+    public void InvalidIgnoreSettingsBlockNewSubscriptionsWithoutDisablingRemovals()
+    {
+        FollowOriginal();
+        File.WriteAllText(Path.ChangeExtension(path, ".ignored.json"), "invalid JSON");
+        var profile = new CollectionProfile(path, _ => Task.FromResult(Changed));
+        profile.Update();
+
+        profile.IgnoreLoadError.Should().NotBeNull();
+        profile.AllowsSubscription(4).Should().BeFalse();
+        profile.SetIgnored(4, true).Should().BeFalse();
+        profile.ReviewMods().Should().ContainSingle(row => row.Mod.Id == 4).Which.Subscription.Should().BeNull();
+        Actions(profile).Should().Equal((3UL, false));
     }
 
     [TestMethod]
@@ -290,6 +316,9 @@ public sealed class CollectionProfileTests
         profile.SetChangeIgnored(removed, true);
         Actions(profile).Should().Equal((4UL, true));
         profile.ReviewMods(dismissed: true).Should().ContainSingle().Which.Mod.Id.Should().Be(3);
+        var reopened = new CollectionProfile(path);
+        reopened.ReviewMods().Should().Contain(row => row.Mod.Id == 3);
+        reopened.ReviewMods(dismissed: true).Should().BeEmpty();
 
         profile.SetChangeIgnored(removed, false);
         Actions(profile).Should().Contain((3UL, false));
@@ -331,6 +360,141 @@ public sealed class CollectionProfileTests
         Actions(profile).Should().BeEmpty();
         profile.SetIgnored(moved.Id, false).Should().BeTrue();
         Actions(profile).Should().Equal((moved.Id, true));
+    }
+
+    [TestMethod]
+    public void RestartRestoresUnreviewedDiffWithoutAnnouncingAndRevertsToBaseline()
+    {
+        FollowOriginal();
+        var changed = new CollectionProfile(path, _ => Task.FromResult(Changed));
+        changed.Update();
+        changed.TakeAnnouncements().Should().Be(1);
+
+        var failedRefresh = new CollectionProfile(path, _ => Task.FromException<WorkshopCollection>(new HttpRequestException()));
+        failedRefresh.Changes[Original.Id].After.Members.Should().Equal(Changed.Members);
+        failedRefresh.Update();
+        failedRefresh.Changes.Should().ContainKey(Original.Id);
+        failedRefresh.TakeAnnouncements().Should().Be(0);
+
+        var equalRefresh = new CollectionProfile(path, _ => Task.FromResult(Changed));
+        equalRefresh.Update();
+        equalRefresh.Changes.Should().ContainKey(Original.Id);
+        equalRefresh.TakeAnnouncements().Should().Be(0);
+
+        var reverted = new CollectionProfile(path, _ => Task.FromResult(Original));
+        reverted.Update();
+        reverted.Changes.Should().BeEmpty();
+        reverted.Get(Original.Id).Members.Should().Equal(Original.Members);
+        reverted.TakeAnnouncements().Should().Be(0);
+    }
+
+    [TestMethod]
+    public void SingleAcknowledgmentPersistsTitleOrderAndNestedOnlyChanges()
+    {
+        FollowOriginal();
+        var nested = new WorkshopMember(202, "Nested", true, true);
+        var latest = Original with { Title = "Renamed collection", Members = [Mod(2), Mod(1), Mod(3), nested] };
+        var profile = new CollectionProfile(path, _ => Task.FromResult(latest));
+        profile.Update();
+
+        var change = profile.Change(Original.Id);
+        change.Before.Title.Should().Be(Original.Title);
+        change.Reordered.Should().BeTrue();
+        change.NestedChanged.Should().BeTrue();
+        change.Mods.Should().BeEmpty();
+        profile.MarkReviewed([change.After], all: false, out var stale).Should().BeTrue();
+        stale.Should().BeFalse();
+        profile.Changes.Should().BeEmpty();
+
+        var restarted = new CollectionProfile(path, _ => Task.FromResult(latest));
+        restarted.Changes.Should().BeEmpty();
+        restarted.Update();
+        restarted.TakeAnnouncements().Should().Be(0);
+    }
+
+    [TestMethod]
+    public void StaleSingleAndAllAcknowledgmentsRejectChangedSnapshotsAndNewQueueEntries()
+    {
+        var second = new WorkshopCollection(202, "Second", [Mod(6)]);
+        var firstLatest = Changed;
+        var secondLatest = second;
+        var initial = new CollectionProfile(path, id => Task.FromResult(id == Original.Id ? Original : second));
+        initial.Follow(Original.Id);
+        initial.Follow(second.Id);
+        initial.Update();
+
+        var profile = new CollectionProfile(path, id => Task.FromResult(id == Original.Id ? firstLatest : secondLatest));
+        profile.Update();
+        var staleSingle = profile.Change(Original.Id).After;
+        firstLatest = Changed with { Title = "Newest first" };
+        profile.Recheck(Original.Id);
+        profile.Update();
+        profile.MarkReviewed([staleSingle], all: false, out var stale).Should().BeFalse();
+        stale.Should().BeTrue();
+        profile.Changes.Should().ContainKey(Original.Id);
+
+        var currentFirst = profile.Change(Original.Id).After;
+        secondLatest = second with { Title = "Renamed second" };
+        profile.Recheck(second.Id);
+        profile.Update();
+        profile.MarkReviewed([currentFirst], all: true, out stale).Should().BeFalse();
+        stale.Should().BeTrue();
+        profile.Changes.Should().HaveCount(2);
+
+        var current = profile.Changes.Values.Select(change => change.After).ToArray();
+        profile.MarkReviewed(current, all: true, out stale).Should().BeTrue();
+        stale.Should().BeFalse();
+        profile.Changes.Should().BeEmpty();
+        var restarted = new CollectionProfile(path, id => Task.FromResult(id == Original.Id ? firstLatest : secondLatest));
+        restarted.Changes.Should().BeEmpty();
+        restarted.Update();
+        restarted.TakeAnnouncements().Should().Be(0);
+    }
+
+    [TestMethod]
+    public void FailedAcknowledgmentSaveLeavesDiskAndQueueUnchangedAndCanRetry()
+    {
+        FollowOriginal();
+        var profile = new CollectionProfile(path, _ => Task.FromResult(Changed));
+        profile.Update();
+        var before = File.ReadAllText(path);
+        var snapshot = profile.Change(Original.Id).After;
+        Directory.CreateDirectory(path + ".tmp");
+
+        profile.MarkReviewed([snapshot], all: false, out var stale).Should().BeFalse();
+        stale.Should().BeFalse();
+        File.ReadAllText(path).Should().Be(before);
+        profile.Change(Original.Id).After.Should().BeSameAs(snapshot);
+        Directory.Delete(path + ".tmp");
+
+        profile.MarkReviewed([snapshot], all: false, out stale).Should().BeTrue();
+        profile.Changes.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public void MalformedReviewedSnapshotFailsClosedWithoutRewritingProfile()
+    {
+        const string saved = "[{\"Id\":101,\"Title\":\"Current\",\"Members\":[{\"Id\":1,\"Title\":\"Mod 1\",\"IsCollection\":false,\"Available\":true}],\"Reviewed\":{\"Title\":null,\"Members\":[]}}]";
+        File.WriteAllText(path, saved);
+
+        var profile = new CollectionProfile(path);
+
+        profile.LoadError.Should().NotBeNull();
+        profile.All.Should().BeEmpty();
+        File.ReadAllText(path).Should().Be(saved);
+    }
+
+    [TestMethod]
+    public void OrphanedAlwaysIgnoredIdsSurviveRestartAndCanBeRemoved()
+    {
+        var profile = new CollectionProfile(path);
+        profile.SetIgnored(9001, true).Should().BeTrue();
+        var restarted = new CollectionProfile(path);
+
+        restarted.IgnoredMods.Should().Contain(9001);
+        restarted.FindReviewMod(9001).Should().BeNull();
+        restarted.SetIgnored(9001, false).Should().BeTrue();
+        new CollectionProfile(path).IgnoredMods.Should().NotContain(9001);
     }
 
     private static (ulong Id, bool Subscribe)[] Actions(CollectionProfile profile, ulong collectionId = 0) =>

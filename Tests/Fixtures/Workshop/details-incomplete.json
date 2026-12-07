@@ -1,0 +1,11 @@
+{
+  "response": {
+    "result": 1,
+    "resultcount": 3,
+    "publishedfiledetails": [
+      { "publishedfileid": "203", "result": 1, "consumer_app_id": 294100, "visibility": 0, "banned": 0, "title": "Nested collection" },
+      { "publishedfileid": "202", "result": 1, "consumer_app_id": 294100, "visibility": 0, "banned": 0, "title": "Available mod" },
+      { "publishedfileid": "101", "result": 1, "consumer_app_id": 294100, "visibility": 0, "banned": 0, "title": "Fixture collection" }
+    ]
+  }
+}

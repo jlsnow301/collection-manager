@@ -9,7 +9,7 @@ internal sealed class CollectionLookupDialog : Window
     private readonly CollectionProfile profile;
     private readonly Action<ulong> selectCollection;
     private string input = "";
-    private string lastCheckedInput;
+    private string attemptedInput;
     private string message;
     private long autoCheckAt;
     private ulong checkingId;
@@ -27,9 +27,6 @@ internal sealed class CollectionLookupDialog : Window
 
     public override void DoWindowContents(Rect rect)
     {
-        if (UpdateLookup())
-            return;
-
         var oldFont = Text.Font;
         Text.Font = GameFont.Medium;
         Widgets.Label(new Rect(0, 0, rect.width - 30, 34), "Add collection");
@@ -39,18 +36,26 @@ internal sealed class CollectionLookupDialog : Window
         if (nextInput != input)
         {
             input = nextInput;
-            lastCheckedInput = null;
+            checkingId = 0;
+            attemptedInput = null;
             message = null;
             autoCheckAt = Environment.TickCount64 + 450;
+        }
+
+        if (UpdateLookup())
+        {
+            Text.Font = oldFont;
+            return;
         }
 
         var check = Widgets.ButtonText(new Rect(rect.width - 70, 63, 70, 29), "Check", active: checkingId == 0);
         if (checkingId == 0)
         {
-            var autoCheck = lastCheckedInput != input && Environment.TickCount64 >= autoCheckAt &&
+            var autoCheck = attemptedInput != input && Environment.TickCount64 >= autoCheckAt &&
                 input.Contains("://", StringComparison.Ordinal);
             if (check || autoCheck)
             {
+                attemptedInput = input;
                 if (WorkshopCollections.TryParseId(input, out var id))
                     Check(id);
                 else if (check)
@@ -58,7 +63,7 @@ internal sealed class CollectionLookupDialog : Window
             }
         }
 
-        if ((profile.Progress(checkingId) ?? message) is { } status)
+        if ((checkingId == 0 ? message : profile.Progress(checkingId)) is { } status)
             Widgets.Label(new Rect(0, 98, rect.width, rect.height - 98), status);
         Text.Font = oldFont;
     }
@@ -70,9 +75,6 @@ internal sealed class CollectionLookupDialog : Window
 
         var id = checkingId;
         checkingId = 0;
-        if (input != lastCheckedInput)
-            return false;
-
         message = profile.Error(id);
         if (message != null)
             return false;
@@ -83,7 +85,6 @@ internal sealed class CollectionLookupDialog : Window
 
     private void Check(ulong id)
     {
-        lastCheckedInput = input;
         message = null;
         if (profile.Get(id) != null)
         {

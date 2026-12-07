@@ -48,4 +48,26 @@ public sealed class CollectionSubscriptionSelectionTests
         selection.Refresh(Members, id => id == 3, id => id is not (1 or 6));
         selection.SelectedIds().Should().Equal(2UL);
     }
+
+    [TestMethod]
+    public void SelectAllIncludesEligibleItemsBeyondTheVisibleRowsAndRetainsExceptionsAcrossRefresh()
+    {
+        var selection = new CollectionSubscriptionSelection();
+        var members = new WorkshopMember[300];
+        for (var index = 0; index < members.Length; index++)
+            members[index] = new((ulong)index + 1, $"Mod {index + 1}", false, true);
+
+        selection.Refresh(members, _ => false, _ => true);
+        selection.SetAll(false);
+        selection.SetSelected(1, true);
+        selection.Refresh(members, _ => false, _ => true);
+        selection.SelectedIds().Should().Equal(1UL);
+
+        selection.SetAll(true);
+        selection.SelectedIds().Should().HaveCount(300).And.Contain(300UL);
+        selection.SetSelected(300, false);
+        selection.Refresh(members, id => id == 300, _ => true);
+        selection.Refresh(members, _ => false, _ => true);
+        selection.SelectedIds().Should().HaveCount(299).And.NotContain(300UL);
+    }
 }

@@ -16,8 +16,9 @@ foreach ($game in $games) {
     }
 }
 
-# Build from the script's folder, regardless of where it was invoked.
-dotnet build "$PSScriptRoot/Source/Collections.csproj" -c Release
+# Resolve the repository root so the script works from any directory.
+$repoRoot = Split-Path -Parent $PSScriptRoot
+dotnet build "$repoRoot/Source/Collections.csproj" -c Release
 if ($LASTEXITCODE -ne 0) {
     throw 'Release build failed.'
 }
@@ -29,7 +30,7 @@ if (!$RimWorldPath) {
 }
 
 # Replace the installed DLL and verify it matches the build.
-$dll = "$PSScriptRoot/Assemblies/Collections.dll"
+$dll = "$repoRoot/Assemblies/Collections.dll"
 $target = Join-Path $RimWorldPath 'Mods/Collections/Assemblies/Collections.dll'
 Copy-Item -LiteralPath $dll -Destination $target -Force
 if ((Get-FileHash $dll).Hash -ne (Get-FileHash $target).Hash) {

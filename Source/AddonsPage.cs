@@ -20,6 +20,9 @@ internal sealed class AddonsPage(Page_ModsConfig page)
     private static readonly AccessTools.FieldRef<Page_ModsConfig, int> InactiveGroup = Field<int>("inactiveGroupId");
     private static readonly AccessTools.FieldRef<Page_ModsConfig, Vector2> ActiveScroll = Field<Vector2>("activeModListScrollPosition");
     private static readonly AccessTools.FieldRef<Page_ModsConfig, Vector2> InactiveScroll = Field<Vector2>("inactiveModListScrollPosition");
+    private static readonly Func<Page_ModsConfig, (List<ModMetaData> Active, List<ModMetaData> Inactive)> NativeLists =
+        AccessTools.DeclaredMethod(typeof(Page_ModsConfig), "ModListsInOrder", Type.EmptyTypes)
+            .CreateDelegate<Func<Page_ModsConfig, (List<ModMetaData>, List<ModMetaData>)>>();
     private readonly AddonsListFilter activeFilter = new();
     private readonly AddonsListFilter inactiveFilter = new();
     private readonly List<ModMetaData> visibleActive = new();
@@ -29,14 +32,11 @@ internal sealed class AddonsPage(Page_ModsConfig page)
     private IReadOnlyList<WorkshopCollection> followed;
     private bool InactiveFiltered => inactiveFilter.Id != null;
     private bool projecting;
-    private int nativeIndexBeforeDraw;
-    private ModMetaData primaryBeforeDraw;
-    private int projectedIndexBeforeDraw;
-    private int groupBeforeDraw;
-    private ModMetaData anchor;
-    private ModMetaData previousPrimary;
-    private int previousNativeIndex;
-    private int previousGroup;
+    private bool drawing;
+    private bool hadProjection;
+    private (ModMetaData Mod, bool Active) primaryBeforeDraw;
+    private (ModMetaData Mod, bool Active) anchor;
+    private (ModMetaData Primary, int Index, int Group) restoredSelection;
 
     private static AccessTools.FieldRef<Page_ModsConfig, T> Field<T>(string name) =>
         AccessTools.FieldRefAccess<Page_ModsConfig, T>(name);
@@ -75,7 +75,6 @@ internal sealed class AddonsPage(Page_ModsConfig page)
 
     private void ResetScroll(bool active)
     {
-        anchor = null;
         if (active)
             ActiveScroll(page) = default;
         else
@@ -104,8 +103,23 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         }
         view.nativeActive = lists.Active;
         view.nativeInactive = lists.Inactive;
+        view.drawing = true;
         if (view.activeFilter.Id == null && !view.InactiveFiltered)
+        {
+            if (view.hadProjection)
+            {
+                var primary = Selected(page);
+                var active = primary?.Active == true;
+                var restoredAnchor = view.CurrentSelection() == view.restoredSelection ? view.anchor.Mod : null;
+                var list = view.NativeList(active);
+                var index = view.anchor.Active == active && restoredAnchor != null ? list.IndexOf(restoredAnchor) : -1;
+                if (index < 0)
+                    index = list.IndexOf(primary);
+                view.SetSelection(index, active);
+                view.hadProjection = false;
+            }
             return lists;
+        }
 
         Fill(view.activeFilter, view.visibleActive, lists.Active);
         Fill(view.inactiveFilter, view.visibleInactive, lists.Inactive);
@@ -114,7 +128,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         {
             var mod = selection[index];
             var filter = view.FilterFor(mod.Active);
-            if (filter.Id != null && !filter.Includes((ulong)mod.GetPublishedFileId()))
+            if (filter.Id != null && !filter.Includes(CollectionsIntegration.PublishedFileId(mod)))
                 selection.RemoveAt(index);
         }
         view.ProjectSelection();
@@ -128,38 +142,83 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         if (filter.Id == null)
             return;
         foreach (var mod in source)
-            if (filter.Includes((ulong)mod.GetPublishedFileId()))
+            if (filter.Includes(CollectionsIntegration.PublishedFileId(mod)))
                 visible.Add(mod);
+    }
+
+    private (ModMetaData Primary, int Index, int Group) CurrentSelection() =>
+        (Selected(page), SelectionIndex(page), SelectionGroup(page));
+
+    private int GroupFor(bool active) => active ? ActiveGroup(page) : InactiveGroup(page);
+
+    private void SetSelection(int index, bool active)
+    {
+        SelectionIndex(page) = index;
+        SelectionGroup(page) = index < 0 ? -1 : GroupFor(active);
     }
 
     private void ProjectSelection()
     {
-        nativeIndexBeforeDraw = SelectionIndex(page);
-        groupBeforeDraw = SelectionGroup(page);
-        primaryBeforeDraw = Selected(page);
-        var active = primaryBeforeDraw?.Active == true;
-        var sameSelection = primaryBeforeDraw == previousPrimary && nativeIndexBeforeDraw == previousNativeIndex && groupBeforeDraw == previousGroup;
-        var currentAnchor = sameSelection && anchor?.Active == active ? anchor : primaryBeforeDraw;
-        projectedIndexBeforeDraw = VisibleList(active).IndexOf(currentAnchor);
-        SelectionIndex(page) = projectedIndexBeforeDraw;
+        var selection = CurrentSelection();
+        var active = selection.Primary?.Active == true;
+        primaryBeforeDraw = (selection.Primary, active);
+        var visible = VisibleList(active);
+        var index = -1;
+        if (hadProjection && selection == restoredSelection && anchor.Active == active)
+            index = visible.IndexOf(anchor.Mod);
+        else if (!hadProjection && selection.Primary != null && selection.Group == GroupFor(active))
+        {
+            var native = NativeList(active);
+            if ((uint)selection.Index < (uint)native.Count && SelectedMods(page).Contains(native[selection.Index]))
+                index = visible.IndexOf(native[selection.Index]);
+        }
+        if (index < 0)
+            index = visible.IndexOf(selection.Primary);
+        SetSelection(index, active);
     }
 
     private void RestoreSelection()
     {
         projecting = false;
+        hadProjection = true;
         var primary = Selected(page);
         var active = primary?.Active == true;
         var visible = VisibleList(active);
         var index = SelectionIndex(page);
-        anchor = (uint)index < (uint)visible.Count ? visible[index] : null;
-        if (primary == primaryBeforeDraw && index == projectedIndexBeforeDraw && SelectionGroup(page) == groupBeforeDraw)
-            SelectionIndex(page) = nativeIndexBeforeDraw;
+        var moved = primary != null && (primary == primaryBeforeDraw.Mod
+            ? active != primaryBeforeDraw.Active
+            : VisibleList(!active).Contains(primary));
+        if (moved)
+        {
+            (nativeActive, nativeInactive) = NativeLists(page);
+            var nativeIndex = NativeList(active).IndexOf(primary);
+            var filter = FilterFor(active);
+            if (nativeIndex >= 0 && (filter.Id == null || filter.Includes(CollectionsIntegration.PublishedFileId(primary))))
+            {
+                anchor = (primary, active);
+                SetSelection(nativeIndex, active);
+            }
+            else
+            {
+                anchor = default;
+                SetSelection(-1, active);
+            }
+        }
         else
-            SelectionIndex(page) = (active ? nativeActive : nativeInactive).IndexOf(anchor);
-        previousPrimary = primary;
-        previousNativeIndex = SelectionIndex(page);
-        previousGroup = SelectionGroup(page);
+        {
+            var selectedAnchor = (uint)index < (uint)visible.Count ? visible[index] : null;
+            anchor = (selectedAnchor, active);
+            SetSelection(NativeList(active).IndexOf(selectedAnchor), active);
+        }
+        restoredSelection = CurrentSelection();
     }
+
+    private List<ModMetaData> NativeList(bool active) => active ? nativeActive : nativeInactive;
+
+    internal static (List<ModMetaData> Active, List<ModMetaData> Inactive) ListsForBottomButtons(Page_ModsConfig page) =>
+        Views.TryGetValue(page, out var view) && view.drawing
+            ? (view.VisibleList(active: true), view.VisibleList(active: false))
+            : NativeLists(page);
 
     private List<ModMetaData> VisibleList(bool active) => FilterFor(active).Id == null
         ? active ? nativeActive : nativeInactive
@@ -240,7 +299,10 @@ internal sealed class AddonsPage(Page_ModsConfig page)
 
         private static void Postfix(Page_ModsConfig __instance)
         {
-            if (Views.TryGetValue(__instance, out var view) && view.projecting)
+            if (!Views.TryGetValue(__instance, out var view))
+                return;
+            view.drawing = false;
+            if (view.projecting)
                 view.RestoreSelection();
         }
     }

@@ -47,10 +47,13 @@ internal static class WorkshopCollections
         return found;
     }
 
-    internal static async Task<WorkshopCollection> Fetch(ulong id, Action<string> reportProgress)
+    internal static Task<WorkshopCollection> Fetch(ulong id, Action<string> reportProgress) =>
+        Fetch(id, reportProgress, Client);
+
+    internal static async Task<WorkshopCollection> Fetch(ulong id, Action<string> reportProgress, HttpClient client)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        using var collection = await Post("GetCollectionDetails", "collectioncount", [id], timeout.Token).ConfigureAwait(false);
+        using var collection = await Post(client, "GetCollectionDetails", "collectioncount", [id], timeout.Token).ConfigureAwait(false);
         var roots = Rows(collection, "collectiondetails");
         if (roots.GetArrayLength() != 1 || ReadId(roots[0]) != id)
             throw new InvalidDataException("Steam did not return the requested collection.");
@@ -71,7 +74,7 @@ internal static class WorkshopCollections
         foreach (var batch in ordered.Select(child => child.Id).Prepend(id).Chunk(100))
         {
             reportProgress($"Loading Workshop details ({details.Count} / {ordered.Length + 1})…");
-            using var response = await Post("GetPublishedFileDetails", "itemcount", batch, timeout.Token).ConfigureAwait(false);
+            using var response = await Post(client, "GetPublishedFileDetails", "itemcount", batch, timeout.Token).ConfigureAwait(false);
             foreach (var row in Rows(response, "publishedfiledetails").EnumerateArray())
             {
                 var returnedId = ReadId(row);
@@ -98,12 +101,12 @@ internal static class WorkshopCollections
         return new WorkshopCollection(id, details[id].Title, members);
     }
 
-    private static async Task<JsonDocument> Post(string method, string count, ulong[] ids, CancellationToken token)
+    private static async Task<JsonDocument> Post(HttpClient client, string method, string count, ulong[] ids, CancellationToken token)
     {
         using var form = new FormUrlEncodedContent(ids.Select((id, index) =>
             KeyValuePair.Create($"publishedfileids[{index}]", id.ToString(CultureInfo.InvariantCulture)))
             .Prepend(KeyValuePair.Create(count, ids.Length.ToString(CultureInfo.InvariantCulture))));
-        using var response = await Client.PostAsync($"{Api}{method}/v1/", form, token).ConfigureAwait(false);
+        using var response = await client.PostAsync($"{Api}{method}/v1/", form, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await using var body = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         return await JsonDocument.ParseAsync(body, cancellationToken: token).ConfigureAwait(false);

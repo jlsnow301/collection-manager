@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using HarmonyLib;
 using RimWorld;
 using Steamworks;
@@ -14,20 +15,29 @@ namespace Collections;
 internal static class CollectionsIntegration
 {
     private static readonly Dictionary<ulong, ModMetaData> installed = new();
+    private static readonly WorkshopModIdentity workshopIdentity = new();
+    private static bool refreshingInstalledMods;
     private static readonly Dictionary<ulong, (bool Subscribe, IDisposable Callback)> subscriptionRequests = new();
     private static readonly Dictionary<ulong, string> subscriptionErrors = new();
     private static readonly Func<Page_ModsConfig, ModMetaData, bool> TryEnable =
         AccessTools.DeclaredMethod(typeof(Page_ModsConfig), "TrySetModActive").CreateDelegate<Func<Page_ModsConfig, ModMetaData, bool>>();
     private static CollectionProfile profile;
 
-    static CollectionsIntegration() => new Harmony("undefined.collections").PatchAll(typeof(CollectionsIntegration).Assembly);
+    static CollectionsIntegration()
+    {
+        new Harmony("undefined.collections").PatchAll(typeof(CollectionsIntegration).Assembly);
+        RefreshInstalledMods();
+    }
 
     internal static CollectionProfile Profile => profile ??= new CollectionProfile(Path.Combine(GenFilePaths.ConfigFolderPath, "Collections.json"));
     internal static ModMetaData Installed(ulong id) => installed.GetValueOrDefault(id);
+    internal static ulong PublishedFileId(ModMetaData mod) => workshopIdentity.PublishedFileId(mod);
     internal static void Enable(Page_ModsConfig page, ModMetaData mod) => TryEnable(page, mod);
     internal static string SubscriptionError(ulong id) => subscriptionErrors.GetValueOrDefault(id);
-    internal static bool SteamOnline => SteamManager.Initialized;
-    internal static bool IsSubscribed(ulong id) => IsSubscribed(ItemState(id));
+    internal static bool CanReadSteamState => SteamManager.Initialized;
+    internal static bool SteamOnline => CanReadSteamState && SteamUser.BLoggedOn();
+    internal static long SubscriptionVersion { get; private set; }
+    internal static bool IsSubscribed(ulong id) => CanReadSteamState && IsSubscribed(ItemState(id));
 
     internal static void ViewInSteam(ulong id) => SteamUtility.OpenWorkshopPage(new PublishedFileId_t(id));
     internal static void ViewInBrowser(ulong id) => Application.OpenURL($"https://steamcommunity.com/sharedfiles/filedetails/?id={id}");
@@ -35,35 +45,42 @@ internal static class CollectionsIntegration
     private static EItemState ItemState(ulong id) => (EItemState)SteamUGC.GetItemState(new PublishedFileId_t(id));
     private static bool IsSubscribed(EItemState state) => (state & EItemState.k_EItemStateSubscribed) != 0;
 
-    internal static bool CanSubscribe(ulong id) => Installed(id) == null && CanSetSubscription(id, subscribe: true);
+    internal static bool CanSubscribe(CollectionProfile current, ulong id, bool online) =>
+        SubscriptionBlock(current, id, subscribe: true, online) == null;
 
-    private static bool CanSetSubscription(ulong id, bool subscribe) => SteamOnline &&
-        !subscriptionRequests.ContainsKey(id) && IsSubscribed(id) != subscribe;
+    internal static string SubscriptionBlock(CollectionProfile current, ulong id, bool subscribe, bool online) =>
+        LocalSubscriptionBlock(current, id, subscribe) ?? (!online ? "Steam offline"
+        : IsSubscribed(id) == subscribe ? subscribe ? "Already subscribed" : "Already unsubscribed"
+        : null);
+
+    private static string LocalSubscriptionBlock(CollectionProfile current, ulong id, bool subscribe) =>
+        PendingSubscription(id) ?? (subscribe && !(current ?? Profile).AllowsSubscription(id) ? "Additions blocked"
+        : subscribe && Installed(id) != null ? "Installed" : null);
 
     internal static string PendingSubscription(ulong id) => subscriptionRequests.TryGetValue(id, out var request)
         ? request.Subscribe ? "Subscribing…" : "Unsubscribing…"
         : null;
 
-    internal static string SubscriptionStatus(ulong id)
+    internal static string SubscriptionStatus(ulong id, bool online, ModMetaData installed)
     {
-        if (!SteamOnline) return "Offline";
         if (PendingSubscription(id) is { } pending) return pending;
+        if (subscriptionErrors.ContainsKey(id)) return "Failed";
+        if (installed != null) return installed.Active ? "Enabled" : "Disabled";
+        if (!CanReadSteamState) return "Offline";
         var state = ItemState(id);
-        if (IsSubscribed(state))
-            return (state & EItemState.k_EItemStateInstalled) == 0 ? "Downloading…" : "Not loaded";
-        return subscriptionErrors.ContainsKey(id) ? "Failed" : null;
+        if (!IsSubscribed(state)) return online ? "Not subscribed" : "Offline";
+        if ((state & EItemState.k_EItemStateInstalled) != 0) return "Not loaded";
+        if ((state & EItemState.k_EItemStateDownloading) != 0) return "Downloading…";
+        if ((state & EItemState.k_EItemStateDownloadPending) != 0) return "Download pending";
+        return "Subscribed · not installed";
     }
 
-    internal static void Subscribe(ulong id)
+    internal static bool SetSubscription(ulong id, bool subscribe, CollectionProfile current = null)
     {
-        if (Installed(id) == null)
-            SetSubscription(id, subscribe: true);
-    }
-
-    internal static bool SetSubscription(ulong id, bool subscribe)
-    {
-        if (!CanSetSubscription(id, subscribe))
+        if (LocalSubscriptionBlock(current, id, subscribe) != null || !SteamOnline ||
+            IsSubscribed(id) == subscribe || !SteamOnline)
             return false;
+        SubscriptionVersion++;
         subscriptionErrors.Remove(id);
         var item = new PublishedFileId_t(id);
         var action = subscribe ? "subscription" : "unsubscription";
@@ -90,6 +107,7 @@ internal static class CollectionsIntegration
                     subscriptionErrors[id] = $"Steam could not complete the {action}.";
                 else if (getResult(response) is var result && result != EResult.k_EResultOK)
                     subscriptionErrors[id] = $"Steam {action} failed: {result}.";
+                SubscriptionVersion++;
             });
             subscriptionRequests.Add(id, (subscribe, callback));
             callback.Set(call);
@@ -104,12 +122,21 @@ internal static class CollectionsIntegration
 
     private static void RefreshInstalledMods()
     {
-        installed.Clear();
-        foreach (var mod in ModLister.AllInstalledMods)
+        if (refreshingInstalledMods)
+            return;
+        refreshingInstalledMods = true;
+        try
         {
-            var id = (ulong)mod.GetPublishedFileId();
-            if (id != 0 && (!installed.TryGetValue(id, out var match) || (!match.Active && mod.Active)))
-                installed[id] = mod;
+            SubscriptionVersion++;
+            var mods = ModLister.AllInstalledMods;
+            workshopIdentity.Rebuild(
+                WorkshopItems.AllSubscribedItems.Where(item => item is WorkshopItem_Mod),
+                mods,
+                installed);
+        }
+        finally
+        {
+            refreshingInstalledMods = false;
         }
     }
 

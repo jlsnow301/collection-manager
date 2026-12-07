@@ -1,0 +1,17 @@
+{
+  "response": {
+    "result": 1,
+    "resultcount": 1,
+    "collectiondetails": [
+      {
+        "publishedfileid": "101",
+        "result": 1,
+        "children": [
+          { "publishedfileid": "203", "sortorder": 2, "filetype": 2 },
+          { "publishedfileid": "201", "sortorder": 0, "filetype": 0 },
+          { "publishedfileid": "202", "sortorder": 1, "filetype": 0 }
+        ]
+      }
+    ]
+  }
+}

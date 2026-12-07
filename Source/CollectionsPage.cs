@@ -53,19 +53,18 @@ internal sealed class CollectionsPage : Page
         }
         rect.height = GetMainRect(rect).yMax;
 
+        var item = profile.LoadError == null ? SelectedEntry() : default;
+        pane.SetCollection(item.Followed ?? item.Preview);
+        var dividerY = DrawToolbar(rect.width) + 10;
+        Widgets.DrawLineHorizontal(0, dividerY, rect.width);
+        var top = dividerY + 14;
         if (profile.LoadError is { } error)
         {
-            DrawDetailLine(rect, 44, error);
+            DrawDetailLine(rect, top, error);
             Text.Font = oldFont;
             return;
         }
 
-        var item = SelectedEntry();
-        pane.SetCollection(item.Followed ?? item.Preview);
-        DrawToolbar(rect.width);
-        const float dividerY = 40;
-        Widgets.DrawLineHorizontal(0, dividerY, rect.width);
-        var top = dividerY + 14;
         var height = rect.height - top;
         if (height > 0)
         {
@@ -79,24 +78,83 @@ internal sealed class CollectionsPage : Page
         Text.Font = oldFont;
     }
 
-    private void DrawToolbar(float width)
+    private float DrawToolbar(float width)
     {
-        var add = new Rect(width - 133, 0, 133, 30);
-        var review = new Rect(add.x - 162, 0, 154, 30);
         var reviewCount = profile.Changes.Count;
-        var reviewLabel = reviewCount == 0 ? "Review changes" : $"Review changes ({reviewCount})";
-        if (Widgets.ButtonText(review, reviewLabel, active: reviewCount != 0))
-            CollectionsIntegration.OpenChanges(profile, profile.Change(selected) != null ? selected : 0);
-        if (Widgets.ButtonText(add, "+ Add collection"))
-            Find.WindowStack.Add(new CollectionLookupDialog(profile, SelectLookupResult));
-        if (!pane.HasCollection)
-            return;
+        var ignoredCount = profile.IgnoredMods.Count;
+        var showInvalid = pane.HasCollection;
+        var showIgnored = ignoredCount != 0;
+        const float gap = 6;
+        const float reviewWidth = 154;
+        const float addWidth = 133;
+        const float invalidWidth = 130;
+        const float ignoredWidth = 160;
+        var requiredWidth = reviewWidth + addWidth + gap + (showInvalid ? invalidWidth + gap : 0)
+            + (showIgnored ? ignoredWidth + gap : 0);
+        var stacked = width < requiredWidth;
 
-        var count = pane.UnavailableCount;
-        var invalid = new Rect(review.x - 138, 0, 130, 30);
-        if (Widgets.ButtonText(invalid, $"Invalid ({count})"))
-            pane.ShowInvalid();
-        TooltipHandler.TipRegion(invalid, "Show unavailable Workshop items.");
+        var reviewLabel = width < 400 ? $"Review ({reviewCount})"
+            : reviewCount == 0 ? "Review changes" : $"Review changes ({reviewCount})";
+        if (stacked)
+        {
+            var halfWidth = Math.Max(0, (width - gap) / 2);
+            var review = new Rect(0, 0, halfWidth, 30);
+            if (Widgets.ButtonText(review, reviewLabel, active: reviewCount != 0))
+                CollectionsIntegration.OpenChanges(profile, profile.Change(selected) != null ? selected : 0);
+            TooltipHandler.TipRegion(review, "Review queued collection changes without changing Steam.");
+            var add = new Rect(halfWidth + gap, 0, halfWidth, 30);
+            if (Widgets.ButtonText(add, "+ Add collection"))
+                Find.WindowStack.Add(new CollectionLookupDialog(profile, SelectLookupResult));
+            if (showInvalid || showIgnored)
+            {
+                var both = showInvalid && showIgnored;
+                var rowWidth = both ? halfWidth : Math.Min(160, width);
+                var rowY = 36;
+                if (showInvalid)
+                {
+                    var invalid = new Rect(0, rowY, rowWidth, 30);
+                    if (Widgets.ButtonText(invalid, $"Invalid ({pane.UnavailableCount})"))
+                        pane.ShowInvalid();
+                    TooltipHandler.TipRegion(invalid, "Show unavailable Workshop items.");
+                }
+                if (showIgnored)
+                {
+                    var ignored = new Rect(both ? rowWidth + gap : 0, rowY, rowWidth, 30);
+                    if (Widgets.ButtonText(ignored, $"Ignored ({ignoredCount})"))
+                        CollectionChangesDialog.OpenIgnored(profile);
+                    TooltipHandler.TipRegion(ignored, $"Manage {ignoredCount} always-ignored mods.");
+                }
+                return 66;
+            }
+            return 30;
+        }
+
+        var x = width - requiredWidth;
+        if (showInvalid)
+        {
+            var invalid = new Rect(x, 0, invalidWidth, 30);
+            if (Widgets.ButtonText(invalid, $"Invalid ({pane.UnavailableCount})"))
+                pane.ShowInvalid();
+            TooltipHandler.TipRegion(invalid, "Show unavailable Workshop items.");
+            x += invalidWidth + gap;
+        }
+        var reviewButton = new Rect(x, 0, reviewWidth, 30);
+        if (Widgets.ButtonText(reviewButton, reviewLabel, active: reviewCount != 0))
+            CollectionsIntegration.OpenChanges(profile, profile.Change(selected) != null ? selected : 0);
+        TooltipHandler.TipRegion(reviewButton, "Review queued collection changes without changing Steam.");
+        x += reviewWidth + gap;
+        if (showIgnored)
+        {
+            var ignored = new Rect(x, 0, ignoredWidth, 30);
+            if (Widgets.ButtonText(ignored, $"Ignored ({ignoredCount})"))
+                CollectionChangesDialog.OpenIgnored(profile);
+            TooltipHandler.TipRegion(ignored, $"Manage {ignoredCount} always-ignored mods.");
+            x += ignoredWidth + gap;
+        }
+        var addButton = new Rect(width - addWidth, 0, addWidth, 30);
+        if (Widgets.ButtonText(addButton, "+ Add collection"))
+            Find.WindowStack.Add(new CollectionLookupDialog(profile, SelectLookupResult));
+        return 30;
     }
 
     private CollectionListEntry SelectedEntry()
@@ -171,10 +229,10 @@ internal sealed class CollectionsPage : Page
         Event.current.Use();
         var following = item.Followed != null;
         var canToggle = following || item.Unfollowed || !profile.IsChecking(item.Id);
+        var options = WorkshopMenuOptions.Create(item.Id);
         Find.WindowStack.Add(new FloatMenu([
-            new(following ? "Unfollow" : "Follow", canToggle ? () => ToggleFollowing(item) : null),
-            new("View in Steam", () => CollectionsIntegration.ViewInSteam(item.Id)),
-            new("View in browser", () => CollectionsIntegration.ViewInBrowser(item.Id))
+            new FloatMenuOption(following ? "Unfollow" : "Follow", canToggle ? () => ToggleFollowing(item) : null),
+            .. options
         ]));
     }
 

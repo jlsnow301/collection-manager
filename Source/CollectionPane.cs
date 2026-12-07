@@ -22,6 +22,9 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
     private string summary;
     private string ignoreError;
     private long refreshAt;
+    private long ignoreVersion = -1;
+    private long subscriptionVersion = -1;
+    private bool canReadSteamState;
     private bool steamOnline;
     private bool filterDirty = true;
     private bool subscriptionsDirty = true;
@@ -43,10 +46,11 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
                 if (member.IsCollection)
                     continue;
                 total++;
-                if (steamOnline && CollectionsIntegration.IsSubscribed(member.Id))
+                if (canReadSteamState && CollectionsIntegration.IsSubscribed(member.Id))
                     subscribed++;
             }
-            return summary = steamOnline ? $"{subscribed} / {total} subscribed" : $"{total} mods · Steam offline";
+            return summary = !canReadSteamState ? $"{total} mods · Steam offline"
+                : $"{subscribed} / {total} subscribed{(steamOnline ? "" : " · Steam offline")}";
         }
     }
 
@@ -75,6 +79,7 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
 
     internal ulong Draw(Rect rect)
     {
+        RefreshModStates();
         const float filterWidth = 116;
         var filterButton = new Rect(rect.x, rect.y, filterWidth, 26);
         if (Widgets.ButtonText(filterButton, $"{filter} ▾"))
@@ -208,8 +213,7 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
         var ignored = profile.IsIgnored(member.Id);
         var status = !member.Available ? ignored ? "Unavailable · Ignored" : "Unavailable"
             : ignored ? "Ignored"
-            : installed != null ? installed.Active ? "Enabled" : "Disabled"
-            : CollectionsIntegration.SubscriptionStatus(member.Id) ?? "Not subscribed";
+            : CollectionsIntegration.SubscriptionStatus(member.Id, steamOnline, installed);
         var actionX = width;
         if (profile.IgnoreLoadError == null)
         {
@@ -218,8 +222,7 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
             {
                 var saved = profile.SetIgnored(member.Id, !ignored);
                 ignoreError = saved ? null : "Could not save ignored mods.";
-                if (saved)
-                    filterDirty = subscriptionsDirty = true;
+                RefreshModStates();
             }
         }
         if (installed is { Active: false })
@@ -253,10 +256,7 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
         if (Event.current is not { type: EventType.MouseUp, button: 1 } || !Mouse.IsOver(rect))
             return;
         Event.current.Use();
-        Find.WindowStack.Add(new FloatMenu([
-            new FloatMenuOption("Open in browser", () => CollectionsIntegration.ViewInBrowser(id)),
-            new FloatMenuOption("Open in Steam", () => CollectionsIntegration.ViewInSteam(id))
-        ]));
+        Find.WindowStack.Add(new FloatMenu(WorkshopMenuOptions.Create(id)));
     }
 
     private void DrawSubscriptionControls(Rect rect)
@@ -273,7 +273,7 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
         if (Widgets.ButtonText(button, label, active: steamOnline && subscriptions.SelectedCount > 0))
         {
             foreach (var id in subscriptions.SelectedIds())
-                CollectionsIntegration.Subscribe(id);
+                CollectionsIntegration.SetSubscription(id, subscribe: true, profile);
             InvalidateModStates();
         }
         TooltipHandler.TipRegion(button, "Subscribe to selected mods, including mods hidden by search or filters. This does not enable them.");
@@ -292,11 +292,16 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
 
     private void RefreshModStates()
     {
+        var canRead = CollectionsIntegration.CanReadSteamState;
         var online = CollectionsIntegration.SteamOnline;
         var now = Environment.TickCount64;
-        if (online == steamOnline && now < refreshAt)
+        if (online == steamOnline && canRead == canReadSteamState && ignoreVersion == profile.IgnoreVersion &&
+            subscriptionVersion == CollectionsIntegration.SubscriptionVersion && now < refreshAt)
             return;
         steamOnline = online;
+        canReadSteamState = canRead;
+        ignoreVersion = profile.IgnoreVersion;
+        subscriptionVersion = CollectionsIntegration.SubscriptionVersion;
         refreshAt = now + 1000;
         InvalidateModStates();
     }
@@ -311,7 +316,7 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
     {
         if (!subscriptionsDirty)
             return;
-        subscriptions.Refresh(collection.Members, isIgnored, CollectionsIntegration.CanSubscribe);
+        subscriptions.Refresh(collection.Members, isIgnored, id => CollectionsIntegration.CanSubscribe(profile, id, steamOnline));
         subscriptionsDirty = false;
     }
 }

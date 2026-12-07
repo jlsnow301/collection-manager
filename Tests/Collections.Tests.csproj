@@ -14,5 +14,6 @@
     <Compile Include="../Source/CollectionModFilters.cs" Link="CollectionModFilters.cs" />
     <Compile Include="../Source/CollectionSubscriptionSelection.cs" Link="CollectionSubscriptionSelection.cs" />
     <Compile Include="../Source/WorkshopCollections.cs" Link="WorkshopCollections.cs" />
+    <None Update="Fixtures/Workshop/*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
