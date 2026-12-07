@@ -10,9 +10,12 @@
     <PackageReference Include="MSTest.TestFramework" Version="3.8.3" />
     <PackageReference Include="FluentAssertions" Version="7.0.0" />
     <Compile Include="../Source/AddonsListFilter.cs" Link="AddonsListFilter.cs" />
+    <Compile Include="../Source/CollectionAppendPlanner.cs" Link="CollectionAppendPlanner.cs" />
     <Compile Include="../Source/CollectionProfile.cs" Link="CollectionProfile.cs" />
+    <Compile Include="../Source/CollectionProvenance.cs" Link="CollectionProvenance.cs" />
     <Compile Include="../Source/CollectionModFilters.cs" Link="CollectionModFilters.cs" />
     <Compile Include="../Source/CollectionSubscriptionSelection.cs" Link="CollectionSubscriptionSelection.cs" />
+    <Compile Include="../Source/ModCollectionManifest.cs" Link="ModCollectionManifest.cs" />
     <Compile Include="../Source/WorkshopCollections.cs" Link="WorkshopCollections.cs" />
     <None Update="Fixtures/Workshop/*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

@@ -226,6 +226,29 @@ public sealed class CollectionProfileTests
     }
 
     [TestMethod]
+    public void FollowingPreviewsAppendsInSelectionOrderAndLeavesUnfollowedCollectionsAlone()
+    {
+        var profile = new CollectionProfile(path, id => Task.FromResult(Original with { Id = id }));
+        profile.Follow(1);
+        profile.Follow(2);
+        profile.Update();
+        profile.Unfollow(2).Should().BeTrue();
+        profile.Check(4);
+        profile.Check(3);
+        profile.Update();
+
+        profile.FollowPreviews([3, 9]).Should().BeFalse();
+        new CollectionProfile(path).All.Select(entry => entry.Id).Should().Equal(1UL);
+        profile.Preview(3).Should().NotBeNull();
+
+        profile.FollowPreviews([3, 2, 4, 3, 1]).Should().BeTrue();
+        var reloaded = new CollectionProfile(path);
+        reloaded.All.Select(entry => entry.Id).Should().Equal(1UL, 3UL, 4UL);
+        reloaded.GetUnfollowed(2).Should().NotBeNull();
+        profile.Entries.Count(entry => entry.Id == 3).Should().Be(1);
+    }
+
+    [TestMethod]
     public void FollowingParentsSuggestsAvailableNestedCollectionsOnceUntilTheyAreFollowed()
     {
         var child = new WorkshopCollection(202, "Child", [Mod(2)]);
@@ -241,18 +264,24 @@ public sealed class CollectionProfileTests
         profile.Check(otherParent.Id);
         profile.Update();
         profile.Follow(otherParent.Id);
-        profile.Entries.Should().HaveCount(3).And.ContainSingle(entry => entry.SuggestedBy == parent.Title && entry.Id == child.Id);
+        profile.Entries.Should().HaveCount(3).And.ContainSingle(entry => entry.SuggestedBy == parent && entry.Id == child.Id);
 
         profile.Check(child.Id);
         profile.Update();
         var preview = profile.Entries.Should().HaveCount(3).And.ContainSingle(entry => entry.Id == child.Id).Which;
         preview.Preview.Members.Should().Equal(child.Members);
         preview.Followed.Should().BeNull();
+        preview.SuggestedBy.Should().Be(parent);
+        profile.Unfollow(parent.Id).Should().BeTrue();
+        profile.Entries.Should().ContainSingle(entry => entry.Id == child.Id && entry.SuggestedBy == otherParent);
+        profile.Unfollow(otherParent.Id).Should().BeTrue();
+        profile.Entries.Should().ContainSingle(entry => entry.Id == child.Id && entry.SuggestedBy == null);
+        profile.Follow(otherParent.Id);
+        profile.Update();
 
         profile.Follow(child.Id);
-        profile.Entries.Should().HaveCount(3).And.ContainSingle(entry => entry.Id == child.Id && entry.Followed == child);
+        profile.Entries.Should().ContainSingle(entry => entry.Id == child.Id && entry.Followed == child && entry.SuggestedBy == null);
         profile.Unfollow(child.Id).Should().BeTrue();
-        profile.Unfollow(parent.Id).Should().BeTrue();
         var archivedChild = profile.Entries.Should().ContainSingle(entry => entry.Id == child.Id).Which;
         archivedChild.Unfollowed.Should().BeTrue();
         archivedChild.SuggestedBy.Should().BeNull();

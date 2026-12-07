@@ -79,7 +79,7 @@ internal sealed record CollectionChange(WorkshopCollection Before, WorkshopColle
     private static (ulong, bool) Key(WorkshopMember member) => (member.Id, member.IsCollection);
 }
 
-internal readonly record struct CollectionListEntry(ulong Id, string Title, WorkshopCollection Followed, string SuggestedBy,
+internal readonly record struct CollectionListEntry(ulong Id, string Title, WorkshopCollection Followed, WorkshopCollection SuggestedBy,
     WorkshopCollection Preview = null, bool Unfollowed = false);
 
 internal sealed class CollectionProfile
@@ -310,6 +310,38 @@ internal sealed class CollectionProfile
 
     internal string Progress(ulong id) => requests.GetValueOrDefault(id)?.Progress;
 
+    internal WorkshopCollection Preview(ulong id) => previews.Find(entry => entry.Id == id);
+
+    internal bool FollowPreviews(IReadOnlyList<ulong> ids)
+    {
+        if (LoadError != null)
+            return false;
+        var accepted = new HashSet<ulong>();
+        var additions = new List<WorkshopCollection>();
+        foreach (var id in ids)
+        {
+            if (Get(id) != null || GetUnfollowed(id) != null || !accepted.Add(id))
+                continue;
+            if (Preview(id) is not { } preview)
+                return false;
+            additions.Add(preview);
+        }
+        if (additions.Count == 0)
+            return true;
+        try
+        {
+            Save([..collections, ..additions]);
+            previews.RemoveAll(entry => accepted.Contains(entry.Id));
+            foreach (var addition in additions)
+                errors.Remove(addition.Id);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     internal void Check(ulong id)
     {
         if (Get(id) == null && GetUnfollowed(id) == null && !previews.Exists(entry => entry.Id == id))
@@ -366,23 +398,32 @@ internal sealed class CollectionProfile
     private IReadOnlyList<CollectionListEntry> BuildEntries()
     {
         var result = new List<CollectionListEntry>(previews.Count + collections.Length + unfollowed.Length);
-        var listed = new HashSet<ulong>();
+        var listed = new Dictionary<ulong, int>();
         foreach (var preview in previews)
         {
-            listed.Add(preview.Id);
+            listed.Add(preview.Id, result.Count);
             result.Add(new(preview.Id, preview.Title, null, null, preview));
         }
         foreach (var collection in collections)
         {
-            listed.Add(collection.Id);
+            listed[collection.Id] = -1;
             result.Add(new(collection.Id, collection.Title, collection, null));
         }
         foreach (var collection in unfollowed)
-            listed.Add(collection.Id);
+            listed[collection.Id] = -1;
         foreach (var collection in collections)
             foreach (var member in collection.Members)
-                if (member.IsCollection && member.Available && listed.Add(member.Id))
-                    result.Add(new(member.Id, member.Title, null, collection.Title));
+            {
+                if (!member.IsCollection || !member.Available)
+                    continue;
+                if (listed.TryAdd(member.Id, -1))
+                    result.Add(new(member.Id, member.Title, null, collection));
+                else if (listed[member.Id] is >= 0 and var previewIndex)
+                {
+                    result[previewIndex] = result[previewIndex] with { SuggestedBy = collection };
+                    listed[member.Id] = -1;
+                }
+            }
         foreach (var collection in unfollowed)
             result.Add(new(collection.Id, collection.Title, null, null, collection, Unfollowed: true));
         return result;

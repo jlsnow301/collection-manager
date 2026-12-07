@@ -189,13 +189,15 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
         var button = new Rect(width - 84, y + 7, 84, 26);
         var followed = profile.Get(member.Id) != null;
         var title = new Rect(6, y, (followed || member.Available ? button.x - 4 : width) - 6, 23);
-        Widgets.Label(title, member.Title.Truncate(title.width));
+        var titleText = CollectionProvenance.InlineText(member.Title);
+        Widgets.Label(title, titleText.Truncate(title.width));
         var checking = profile.IsChecking(member.Id);
         var progress = profile.Progress(member.Id);
         if (!member.Available || checking)
             Widgets.Label(new Rect(title.x, y + 21, title.width, 21), member.Available ? "Checking…" : "Unavailable");
         var detail = progress ?? profile.Error(member.Id);
-        TooltipHandler.TipRegion(new Rect(title.x, y, title.width, RowHeight), detail == null ? member.Title : $"{member.Title}\n{detail}");
+        var tooltip = $"{CollectionProvenance.Nested(collection, profile.Get(collection.Id) != null)}\n{titleText}";
+        TooltipHandler.TipRegion(new Rect(title.x, y, title.width, RowHeight), detail == null ? tooltip : $"{tooltip}\n{detail}");
 
         if (followed)
             return Widgets.ButtonText(button, "View");

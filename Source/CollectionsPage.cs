@@ -11,6 +11,7 @@ internal sealed class CollectionsPage : Page
     private readonly CollectionProfile profile = CollectionsIntegration.Profile;
     private readonly CollectionPane pane;
     private readonly Page_ModsConfig modsPage;
+    private readonly CollectionAuthorCatalog authors = new();
     private bool modsPageDrewShadow;
     private ulong selected;
     private Vector2 collectionsScroll;
@@ -183,6 +184,15 @@ internal sealed class CollectionsPage : Page
 
     private void DrawLibrary(Rect rect)
     {
+        if (authors.HasRecommendations)
+        {
+            var button = new Rect(rect.x, rect.y, rect.width, 30);
+            if (Widgets.ButtonText(button, "Recommendations"))
+                authors.OpenRecommendations(modsPage, profile, SelectLookupResult);
+            rect.yMin += 36;
+            if (rect.height <= 0)
+                return;
+        }
         var entries = profile.Entries;
         if (entries.Count == 0)
         {
@@ -213,8 +223,11 @@ internal sealed class CollectionsPage : Page
             else
                 Widgets.DrawHighlightIfMouseover(row);
             var title = profile.Change(item.Id) == null ? item.Title : $"{item.Title} · Updated";
+            if (item.SuggestedBy != null)
+                title = CollectionProvenance.InlineText(title);
             Widgets.Label(new Rect(7, row.y + 4, rowWidth - 14, 24), title.Truncate(rowWidth - 14));
-            TooltipHandler.TipRegion(row, item.SuggestedBy is { } source ? $"{title}\nSuggested by {source}" : title);
+            TooltipHandler.TipRegion(row, item.SuggestedBy is { } parent
+                ? $"{CollectionProvenance.Nested(parent, followed: true)}\n{title}" : title);
             DrawCollectionMenu(row, item);
             if (Widgets.ButtonInvisible(row))
                 Select(item.Id);
@@ -251,6 +264,32 @@ internal sealed class CollectionsPage : Page
         collectionsScroll = default;
     }
 
+    private void DrawCollectionExtras(Rect rect, ref float y, ulong id, bool canAppend)
+    {
+        var hasInfo = authors.HasInfo(id);
+        if (!canAppend && !hasInfo)
+            return;
+
+        var both = canAppend && hasInfo;
+        var width = Math.Min(168, both ? (rect.width - 6) / 2 : rect.width);
+        var x = rect.x;
+        if (canAppend)
+        {
+            if (Widgets.ButtonText(new Rect(x, y, width, 28), "Preview append…"))
+                Find.WindowStack.Add(new CollectionAppendDialog(modsPage, profile, [id]));
+            x += width + 6;
+        }
+        if (hasInfo)
+        {
+            var info = new Rect(x, y, width, 28);
+            if (Mouse.IsOver(info))
+                TooltipHandler.TipRegion(info, authors.InfoTooltip(id));
+            if (Widgets.ButtonText(info, "Author info"))
+                authors.OpenInfo(id);
+        }
+        y += 36;
+    }
+
     private void DrawDetails(Rect rect, CollectionListEntry item)
     {
         if (item.Id == 0)
@@ -260,10 +299,12 @@ internal sealed class CollectionsPage : Page
         }
 
         Text.Font = GameFont.Medium;
-        var title = new Rect(rect.x, rect.y, rect.width, Text.CalcHeight(item.Title, rect.width));
-        Widgets.Label(title, item.Title);
+        var titleText = item.SuggestedBy == null ? item.Title : CollectionProvenance.InlineText(item.Title);
+        var title = new Rect(rect.x, rect.y, rect.width, Text.CalcHeight(titleText, rect.width));
+        Widgets.Label(title, titleText);
         Text.Font = GameFont.Small;
-        TooltipHandler.TipRegion(title, item.Title);
+        var suggestion = item.SuggestedBy is { } parent ? CollectionProvenance.Nested(parent, followed: true) : null;
+        TooltipHandler.TipRegion(title, suggestion == null ? titleText : $"{suggestion}\n{titleText}");
 
         var collection = item.Followed ?? item.Preview;
         pane.SetCollection(collection);
@@ -278,13 +319,13 @@ internal sealed class CollectionsPage : Page
         var summaryPrefix = following ? "Following · " : item.Unfollowed ? "Unfollowed · " : "";
         var retry = collection == null && !checking;
         var summary = collection != null ? summaryPrefix + pane.SubscriptionSummary
-            : item.SuggestedBy is { } source ? $"Suggested by {source}" : "Workshop preview";
+            : suggestion ?? "Workshop preview";
         var y = title.yMax + 6;
         var actionWidth = following || retry ? 174 : 82;
         var actionX = rect.xMax - actionWidth;
         var overview = new Rect(rect.x, y + 3, actionX - rect.x - 8, 24);
         Widgets.Label(overview, summary.Truncate(overview.width));
-        TooltipHandler.TipRegion(overview, summary);
+        TooltipHandler.TipRegion(overview, collection != null && suggestion != null ? $"{suggestion}\n{summary}" : summary);
         if (following)
         {
             if (Widgets.ButtonText(new Rect(actionX, y, 90, 28), "Unfollow"))
@@ -303,6 +344,7 @@ internal sealed class CollectionsPage : Page
         y += 37;
         if (status != null)
             y = DrawDetailLine(rect, y, !checking && following ? $"{status} Showing the saved list." : status);
+        DrawCollectionExtras(rect, ref y, item.Id, canAppend: collection != null);
         Widgets.DrawLineHorizontal(rect.x, y, rect.width);
         y += 6;
         if (collection != null && y < rect.yMax && pane.Draw(new Rect(rect.x, y, rect.width, rect.yMax - y)) is > 0 and var nestedId)

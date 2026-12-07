@@ -71,3 +71,11 @@ In the offline collection lookup smoke harness, `Widgets.TextField` takes a four
 For offline UI smoke tests, patch drawing helpers before their callers so the JIT cannot inline unpatched helpers that initialize Verse fonts.
 
 Orca orchestration uses `inbox` or the wake's `check` command, not `mail`. `worker-show` accepts `--dispatch` without `--run`. For `history://` transcript detail, use `omit`, not `none`.
+
+The RimWorld API extractor takes `type <dll> <full type name>`; passing `--dll` before the command does not select an assembly.
+
+The installed Mods page type is `RimWorld.Page_ModsConfig`, not `Verse.Page_ModsConfig`.
+
+For C# interpolated raw JSON test fixtures, use `$$"""` with single literal JSON braces and double braces around interpolated expressions. Leaving doubled literal braces under `$"""` fails with CS9006.
+
+Synthetic PNG headers in banner tests need the eight-byte PNG signature. Without it, a valid-header assertion fails and the oversized-dimension case never reaches the dimension check.
