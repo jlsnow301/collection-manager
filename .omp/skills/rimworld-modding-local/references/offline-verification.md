@@ -1,0 +1,21 @@
+# Offline verification
+
+## Isolated builds
+
+- When an out-of-tree project compiles `Source/**/*.cs`, exclude `Source/obj` and `Source/bin` so generated attributes aren’t compiled twice.
+- `Source/Collections.csproj` sets its own `OutputPath`. Pass an explicit temporary `-p:OutputPath=...` to keep the verification DLL out of `Assemblies/`; `--artifacts-path` alone can still write there.
+
+## Installed API probes
+
+- For `RimWorld.Page_ModsConfig.DoBottomButtons`, reflect with `BindingFlags.DeclaredOnly` or the exact `(Rect)` signature. The base `Page` also declares a method with that name.
+- Inspect forwarded Steamworks types in the installed `com.rlabrecque.steamworks.net.dll`, not in `Assembly-CSharp.dll`.
+- Reference the installed `UnityStubs.dll` for `UnityEngine.Rect`; Waylith does not ship `UnityEngine.CoreModule.dll`.
+
+## Offline UI harnesses
+
+- For the full interaction patch pass, run `CollectionsIntegration`’s static constructor. Don’t call `PatchAll` separately: first use of `CollectionsIntegration` will apply the transpilers again.
+- Assign `Verse.UI.screenWidth` and `Verse.UI.screenHeight` directly in popup fixtures. They are fields, not properties with getter methods to patch.
+- Give `CollectionsWindow` an isolated `CollectionProfile` before constructing it; Unity stubs don’t provide a save-data path.
+- Patch drawing helpers before their callers so the JIT can’t inline unpatched helpers that initialize Verse fonts.
+- If `Mouse.IsOver` triggers shader initialization, stub the input-blocked getter while retaining the installed hit test. Skip `FloatMenuOption.SetSizeMode` in the harness to avoid native font initialization.
+- To verify the last row of a virtualized collection list, scroll to the maximum for the current viewport. A fixed offset can miss the bottom when headers or toolbars change height.

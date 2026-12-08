@@ -23,6 +23,8 @@ Record first-pass failures caused by an API-reference mismatch or missing fixtur
 
 For every new or changed patch, confirm the declaring type and exact parameter list against the installed build. Follow forwarded types to their defining DLL.
 
+Before running an offline patch smoke test, list the distinct expected targets from the current mod source, identified by declaring type, method, and parameter types. Expand multi-target patches such as `TargetMethods()` and include only targets in the smoke test’s stated scope. Compare that list with the targets Harmony reports for the mod’s patch owner, excluding harness patches. Report missing and unexpected targets, not just totals. Record first-pass discrepancies caused solely by stale expectations separately from missing patches, and count recurrences at the next ledger-backed audit.
+
 For offline smoke tests, use a .NET 10-compatible Harmony runtime and record the version and path of the loaded `0Harmony` assembly. Verify the harness by applying an intended target with method locals when one is in scope; Harmony 2.3.3’s backend can fail on such methods under .NET 10. Report runtime incompatibility as a blocked harness, not a failed mod patch. Once the harness works, apply the patch set offline and report applied versus expected targets separately from in-game behavior.
 
 ## Installation and live UI checks
@@ -30,3 +32,7 @@ For offline smoke tests, use a .NET 10-compatible Harmony runtime and record the
 If Waylith is running, wait for it to close normally before replacing the mod DLL. Compare the installed DLL hash with the verified Release artifact. For install-only work, stop there and report that the game was not launched.
 
 For an authorized live check, inspect the window stack from `MainMenuOnGUI`. For an isolated run, pass a unique absolute path to `-logFile` and require fresh output at that exact path before accepting log evidence; `-savedatafolder` alone does not isolate the log. For other runs, read `<profile>/Logs/Player.log`. Before capture, reacquire the game window and confirm it is on the requested display and has a nonzero client rectangle.
+
+## References
+
+- [Offline verification](references/offline-verification.md): read before setting up an isolated build, probing installed APIs, or writing an offline UI harness.
