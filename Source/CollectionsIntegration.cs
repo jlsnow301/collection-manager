@@ -19,8 +19,6 @@ internal static class CollectionsIntegration
     private static bool refreshingInstalledMods;
     private static readonly Dictionary<ulong, (bool Subscribe, IDisposable Callback)> subscriptionRequests = new();
     private static readonly Dictionary<ulong, string> subscriptionErrors = new();
-    private static readonly Func<Page_ModsConfig, ModMetaData, bool> TryEnable =
-        AccessTools.DeclaredMethod(typeof(Page_ModsConfig), "TrySetModActive").CreateDelegate<Func<Page_ModsConfig, ModMetaData, bool>>();
     private static CollectionProfile profile;
 
     static CollectionsIntegration()
@@ -32,7 +30,6 @@ internal static class CollectionsIntegration
     internal static CollectionProfile Profile => profile ??= new CollectionProfile(Path.Combine(GenFilePaths.ConfigFolderPath, "Collections.json"));
     internal static ModMetaData Installed(ulong id) => installed.GetValueOrDefault(id);
     internal static ulong PublishedFileId(ModMetaData mod) => workshopIdentity.PublishedFileId(mod);
-    internal static void Enable(Page_ModsConfig page, ModMetaData mod) => TryEnable(page, mod);
     internal static string SubscriptionError(ulong id) => subscriptionErrors.GetValueOrDefault(id);
     internal static bool CanReadSteamState => SteamManager.Initialized;
     internal static bool SteamOnline => CanReadSteamState && SteamUser.BLoggedOn();

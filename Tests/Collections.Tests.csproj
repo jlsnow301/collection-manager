@@ -10,7 +10,6 @@
     <PackageReference Include="MSTest.TestFramework" Version="3.8.3" />
     <PackageReference Include="FluentAssertions" Version="7.0.0" />
     <Compile Include="../Source/Addons/AddonsListFilter.cs" Link="AddonsListFilter.cs" />
-    <Compile Include="../Source/Collections/CollectionAppendPlanner.cs" Link="CollectionAppendPlanner.cs" />
     <Compile Include="../Source/Collections/CollectionProfile.cs" Link="CollectionProfile.cs" />
     <Compile Include="../Source/Collections/CollectionProvenance.cs" Link="CollectionProvenance.cs" />
     <Compile Include="../Source/Collections/CollectionModFilters.cs" Link="CollectionModFilters.cs" />

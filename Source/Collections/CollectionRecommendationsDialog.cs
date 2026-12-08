@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using RimWorld;
 using UnityEngine;
 using Verse;
 
@@ -9,7 +8,6 @@ namespace Collections;
 internal sealed class CollectionRecommendationsDialog : Window
 {
     private const float RowHeight = 32;
-    private readonly Page_ModsConfig modsPage;
     private readonly CollectionProfile profile;
     private readonly ModCollectionManifest manifest;
     private readonly Action<ulong> select;
@@ -21,15 +19,13 @@ internal sealed class CollectionRecommendationsDialog : Window
     private ulong checkingId;
     private string status;
 
-    internal CollectionRecommendationsDialog(Page_ModsConfig modsPage, CollectionProfile profile,
-        ModCollectionManifest manifest, Action<ulong> select)
+    internal CollectionRecommendationsDialog(CollectionProfile profile, ModCollectionManifest manifest, Action<ulong> select)
     {
-        this.modsPage = modsPage;
         this.profile = profile;
         this.manifest = manifest;
         this.select = select;
         recommendations = manifest.Collections.Where(entry => entry.Recommend).ToArray();
-        chosen = recommendations.Select(entry => profile.GetUnfollowed(entry.Id) == null).ToArray();
+        chosen = recommendations.Select(entry => CanFollow(entry.Id)).ToArray();
         doCloseX = true;
         closeOnAccept = false;
         absorbInputAroundWindow = true;
@@ -58,7 +54,7 @@ internal sealed class CollectionRecommendationsDialog : Window
         var statusY = footerY - 48;
         var top = 47 + explanationHeight;
         var viewport = new Rect(0, top, rect.width, Math.Max(0, statusY - top));
-        DrawRows(viewport, out var selected, out var newFollows);
+        var newFollows = DrawRows(viewport);
         if (status != null)
             Widgets.Label(new Rect(0, statusY + 4, rect.width, 40), status);
 
@@ -66,19 +62,16 @@ internal sealed class CollectionRecommendationsDialog : Window
         if (Widgets.ButtonText(new Rect(0, footerY, buttonWidth, 32), $"Follow selected ({newFollows})",
             active: pending == null && newFollows != 0))
         {
-            pending = SelectedIds(newOnly: true);
+            pending = SelectedIds();
             checkedCount = 0;
             checkingId = 0;
         }
-        if (Widgets.ButtonText(new Rect(buttonWidth + 8, footerY, buttonWidth, 32), "Preview append…",
-            active: pending == null && selected != 0))
-            Find.WindowStack.Add(new CollectionAppendDialog(modsPage, profile, SelectedIds(newOnly: false)));
         Text.Font = previousFont;
     }
 
-    private void DrawRows(Rect viewport, out int selected, out int newFollows)
+    private int DrawRows(Rect viewport)
     {
-        selected = newFollows = 0;
+        var newFollows = 0;
         var width = viewport.width - 16;
         Widgets.BeginScrollView(viewport, ref scroll, new Rect(0, 0, width, recommendations.Length * RowHeight));
         for (var index = 0; index < recommendations.Length; index++)
@@ -86,8 +79,9 @@ internal sealed class CollectionRecommendationsDialog : Window
             var entry = recommendations[index];
             var archived = profile.GetUnfollowed(entry.Id) != null;
             var followed = profile.Get(entry.Id);
+            var canFollow = !archived && followed == null;
             var y = index * RowHeight;
-            Widgets.Checkbox(4, y + 6, ref chosen[index], size: 20, disabled: archived || pending != null);
+            Widgets.Checkbox(4, y + 6, ref chosen[index], size: 20, disabled: !canFollow || pending != null);
             var label = CollectionProvenance.InlineText(followed?.Title ?? profile.Preview(entry.Id)?.Title ?? entry.Label ?? $"Collection {entry.Id}");
             if (archived)
                 label += " · Previously unfollowed";
@@ -96,18 +90,17 @@ internal sealed class CollectionRecommendationsDialog : Window
             var row = new Rect(32, y + 4, width - 34, 24);
             Widgets.Label(row, label.Truncate(row.width));
             TooltipHandler.TipRegion(new Rect(0, y, width, RowHeight), $"Suggestion: referral from {manifest.SourceLabel}\n{label}");
-            if (chosen[index] && !archived)
-            {
-                selected++;
-                if (followed == null)
-                    newFollows++;
-            }
+            WorkshopMenuOptions.OpenOnRightClick(new Rect(0, y, width, RowHeight), entry.Id);
+            if (canFollow && chosen[index])
+                newFollows++;
         }
         Widgets.EndScrollView();
+        return newFollows;
     }
 
-    private ulong[] SelectedIds(bool newOnly) => recommendations.Where((entry, index) => chosen[index] &&
-        profile.GetUnfollowed(entry.Id) == null && (!newOnly || profile.Get(entry.Id) == null))
+    private bool CanFollow(ulong id) => profile.GetUnfollowed(id) == null && profile.Get(id) == null;
+
+    private ulong[] SelectedIds() => recommendations.Where((entry, index) => chosen[index] && CanFollow(entry.Id))
         .Select(entry => entry.Id).ToArray();
 
     private void UpdateFollow()

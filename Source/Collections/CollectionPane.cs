@@ -6,7 +6,7 @@ using Verse;
 
 namespace Collections;
 
-internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile profile)
+internal sealed class CollectionPane(CollectionProfile profile)
 {
     private const float RowHeight = 43;
     private const float HeadingHeight = 26;
@@ -158,7 +158,7 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
             for (var index = first; index < last; index++)
             {
                 var member = nestedCollections[index];
-                if (DrawNestedCollection(member, rowWidth, HeadingHeight + index * RowHeight))
+                if (DrawNestedCollection(member, rowWidth, HeadingHeight + index * RowHeight, index))
                     nestedId = member.Id;
             }
         }
@@ -170,7 +170,7 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
             var first = FirstVisible(rowTop);
             var last = LastVisible(rowTop, scrollBottom, filteredMods.Count);
             for (var index = first; index < last; index++)
-                DrawMod(filteredMods[index], rowWidth, rowTop + index * RowHeight, allowSubscription);
+                DrawMod(filteredMods[index], rowWidth, rowTop + index * RowHeight, index, allowSubscription);
         }
         Widgets.EndScrollView();
         return nestedId;
@@ -181,11 +181,11 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
     private static int LastVisible(float rowsTop, float scrollBottom, int count) =>
         Math.Min(count, (int)MathF.Ceiling((scrollBottom - rowsTop) / RowHeight));
 
-    private bool DrawNestedCollection(WorkshopMember member, float width, float y)
+    private bool DrawNestedCollection(WorkshopMember member, float width, float y, int index)
     {
         var row = new Rect(0, y, width, RowHeight);
-        Widgets.DrawHighlightIfMouseover(row);
-        DrawWorkshopMenu(row, member.Id);
+        CollectionWidgets.DrawBackground(row, index);
+        WorkshopMenuOptions.OpenOnRightClick(row, member.Id);
         var button = new Rect(width - 84, y + 7, 84, 26);
         var followed = profile.Get(member.Id) != null;
         var title = new Rect(6, y, (followed || member.Available ? button.x - 4 : width) - 6, 23);
@@ -194,7 +194,7 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
         var checking = profile.IsChecking(member.Id);
         var progress = profile.Progress(member.Id);
         if (!member.Available || checking)
-            Widgets.Label(new Rect(title.x, y + 21, title.width, 21), member.Available ? "Checking…" : "Unavailable");
+            CollectionWidgets.DrawStatus(new Rect(title.x, y + 21, title.width, 21), member.Available ? "Checking…" : "Unavailable");
         var detail = progress ?? profile.Error(member.Id);
         var tooltip = $"{CollectionProvenance.Nested(collection, profile.Get(collection.Id) != null)}\n{titleText}";
         TooltipHandler.TipRegion(new Rect(title.x, y, title.width, RowHeight), detail == null ? tooltip : $"{tooltip}\n{detail}");
@@ -206,11 +206,11 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
         return false;
     }
 
-    private void DrawMod(WorkshopMember member, float width, float y, bool allowSubscription)
+    private void DrawMod(WorkshopMember member, float width, float y, int index, bool allowSubscription)
     {
         var row = new Rect(0, y, width, RowHeight);
-        Widgets.DrawHighlightIfMouseover(row);
-        DrawWorkshopMenu(row, member.Id);
+        CollectionWidgets.DrawBackground(row, index);
+        WorkshopMenuOptions.OpenOnRightClick(row, member.Id);
         var installed = CollectionsIntegration.Installed(member.Id);
         var ignored = profile.IsIgnored(member.Id);
         var status = !member.Available ? ignored ? "Unavailable · Ignored" : "Unavailable"
@@ -227,16 +227,6 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
                 RefreshModStates();
             }
         }
-        if (installed is { Active: false })
-        {
-            actionX -= 76;
-            if (Widgets.ButtonText(new Rect(actionX, y + 8, 70, 26), "Enable"))
-            {
-                CollectionsIntegration.Enable(page, installed);
-                InvalidateModStates();
-            }
-        }
-
         if (allowSubscription && subscriptions.IsEligible(member.Id))
         {
             var selected = subscriptions.IsSelected(member.Id);
@@ -245,20 +235,10 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
         }
         var title = new Rect(23, y, actionX - 27, 23);
         Widgets.Label(title, member.Title.Truncate(title.width));
-        var oldColor = GUI.color;
-        GUI.color = installed?.Active == true && !ignored && member.Available ? new Color(0.64f, 0.85f, 0.66f) : Color.grey;
-        Widgets.Label(new Rect(title.x, y + 21, title.width, 21), status.Truncate(title.width));
-        GUI.color = oldColor;
+        CollectionWidgets.DrawStatus(new Rect(title.x, y + 21, title.width, 21), status,
+            installed?.Active == true && !ignored && member.Available ? new Color(0.64f, 0.85f, 0.66f) : null);
         var error = ignored ? null : CollectionsIntegration.SubscriptionError(member.Id);
         TooltipHandler.TipRegion(new Rect(title.x, y, title.width, RowHeight), error == null ? member.Title : $"{member.Title}\n{error}");
-    }
-
-    private static void DrawWorkshopMenu(Rect rect, ulong id)
-    {
-        if (Event.current is not { type: EventType.MouseUp, button: 1 } || !Mouse.IsOver(rect))
-            return;
-        Event.current.Use();
-        Find.WindowStack.Add(new FloatMenu(WorkshopMenuOptions.Create(id)));
     }
 
     private void DrawSubscriptionControls(Rect rect)
@@ -272,13 +252,14 @@ internal sealed class CollectionPane(Page_ModsConfig page, CollectionProfile pro
             : new Rect(rect.x + 132, rect.y, rect.width - 132, 26);
         var label = !steamOnline ? "Steam offline" : subscriptions.SelectedCount == 0 ? "Subscribe"
             : subscriptions.SelectedCount == subscriptions.EligibleCount ? "Subscribe to all" : $"Subscribe to {subscriptions.SelectedCount}";
-        if (Widgets.ButtonText(button, label, active: steamOnline && subscriptions.SelectedCount > 0))
+        if (CollectionWidgets.ActionButton(button, label, steamOnline && subscriptions.SelectedCount > 0))
         {
             foreach (var id in subscriptions.SelectedIds())
                 CollectionsIntegration.SetSubscription(id, subscribe: true, profile);
             InvalidateModStates();
         }
-        TooltipHandler.TipRegion(button, "Subscribe to selected mods, including mods hidden by search or filters. This does not enable them.");
+        TooltipHandler.TipRegion(button, subscriptions.SelectedCount == 0 && steamOnline ? "Select at least one mod to subscribe."
+            : "Subscribe to selected mods, including mods hidden by search or filters. This does not enable them.");
     }
 
     private FloatMenuOption FilterOption(CollectionModFilter value) => new(value.ToString(), () => SetFilter(value));

@@ -1,3 +1,7 @@
 # WATCH
 
-No open entries. Reusable verification guidance lives in the [local RimWorld modding skill](.omp/skills/rimworld-modding-local/SKILL.md#references).
+The title-menu smoke harness needed to bypass `ModLister.RebuildModList`: booting it outside RimWorld reaches uninitialized preferences. Its patch inventory also needed the actual five-argument `DoModList` signature, including both `ref` parameters. Both issues were in the harness; the installed-API smoke check passed after correction.
+
+The title-menu smoke harness reported a nonempty `WindowStack.Count` without supplying a window at index zero. `CanDrawNotice` now inspects each window. Supplying the dialog fixture fixed the harness; the installed-API smoke check passed.
+
+Reusable verification guidance lives in the [local RimWorld modding skill](.omp/skills/rimworld-modding-local/SKILL.md#references).

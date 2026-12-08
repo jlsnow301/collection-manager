@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using RimWorld;
 using Verse;
 
 namespace Collections;
@@ -26,10 +25,10 @@ internal sealed class CollectionAuthorCatalog
     internal string InfoTooltip(ulong id) => "Collection info provided by:\n" +
         string.Join("\n", info[id].Select(provider => provider.SourceLabel));
 
-    internal void OpenRecommendations(Page_ModsConfig page, CollectionProfile profile, Action<ulong> select)
+    internal void OpenRecommendations(CollectionProfile profile, Action<ulong> select)
     {
         void Open(ModCollectionManifest manifest) => Find.WindowStack.Add(
-            new CollectionRecommendationsDialog(page, profile, manifest, select));
+            new CollectionRecommendationsDialog(profile, manifest, select));
         if (recommendations.Length == 1)
             Open(recommendations[0]);
         else

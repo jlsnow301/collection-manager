@@ -17,8 +17,10 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             Find.WindowStack.Add(new CollectionChangesDialog(profile, 0, openIgnored: true));
     }
     private const float RowHeight = 48;
-    private static readonly Color AddedBadgeColor = new(0.15f, 0.37f, 0.22f);
-    private static readonly Color RemovedBadgeColor = new(0.47f, 0.20f, 0.23f);
+    private const int DiffSquareCount = 5;
+    private static readonly Color AddedDiffColor = new(0.34f, 0.79f, 0.42f);
+    private static readonly Color RemovedDiffColor = new(0.97f, 0.32f, 0.29f);
+    private static readonly Color EmptyDiffColor = new(0.30f, 0.30f, 0.30f);
     private ulong selected = initiallySelected;
     private Vector2 collectionScroll;
     private Vector2 modScroll;
@@ -28,7 +30,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
 
     private readonly List<ReviewMod> eligible = new();
     private readonly Dictionary<ulong, RowState> states = new();
-    private readonly List<(ulong Id, string Title, string Added, string Removed)> collections = new();
+    private readonly List<(ulong Id, string Title, string Added, string Removed, int AddedSquares, int RemovedSquares)> collections = new();
     private int subscriptionCount;
     private int unsubscriptionCount;
     private long subscriptionVersion;
@@ -55,7 +57,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         reviewRefreshedThisFrame = false;
         var oldFont = Text.Font;
         Text.Font = GameFont.Medium;
-        Widgets.Label(new Rect(0, 0, rect.width - 30, 32), managingIgnored ? "Manage ignored mods" : "Followed collection changes");
+        Widgets.Label(new Rect(0, 0, rect.width - 30, 32), managingIgnored ? "Manage ignored mods" : "Collection Changes");
         Text.Font = GameFont.Small;
         var online = CollectionsIntegration.SteamOnline;
         DrawLabel(new Rect(0, 34, rect.width, 24), online
@@ -97,44 +99,56 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         var (first, last) = VisibleRows(list, collectionScroll, collections.Count);
         for (var i = first; i < last; i++)
         {
-            var (id, title, added, removed) = collections[i];
+            var (id, title, added, removed, addedSquares, removedSquares) = collections[i];
             var row = new Rect(0, i * RowHeight, content.width, RowHeight);
-            DrawRowBackground(row, i);
-            DrawCollectionChoice(row, id, title, added, removed);
+            CollectionWidgets.DrawBackground(row, i);
+            DrawCollectionChoice(row, id, title, added, removed, addedSquares, removedSquares);
         }
         Widgets.EndScrollView();
     }
 
-    private void DrawCollectionChoice(Rect row, ulong id, string label, string added, string removed)
+    private void DrawCollectionChoice(Rect row, ulong id, string label, string added, string removed, int addedSquares, int removedSquares)
     {
         if (!managingIgnored && selected == id)
             Widgets.DrawHighlightSelected(row);
         DrawLabel(new Rect(5, row.y + 1, row.width - 10, 23), label);
         if (added != null)
-        {
-            var badgeX = DrawDiffBadge(row.x + 5, row.y + 25, added, AddedBadgeColor);
-            DrawDiffBadge(badgeX + 4, row.y + 25, removed, RemovedBadgeColor);
-        }
+            DrawDiff(row.x + 5, row.y + 25, added, removed, addedSquares, removedSquares);
+        WorkshopMenuOptions.OpenOnRightClick(row, id);
         if (Widgets.ButtonInvisible(row))
             Select(id);
     }
 
-    private static float DrawDiffBadge(float x, float y, string text, Color color)
+    private static void DrawDiff(float x, float y, string added, string removed, int addedSquares, int removedSquares)
     {
-        var badge = new Rect(x, y, Text.CalcSize(text).x + 10, 20);
-        Widgets.DrawBoxSolid(badge, color);
-        var previousAnchor = Text.Anchor;
-        Text.Anchor = TextAnchor.MiddleCenter;
-        Widgets.Label(badge, text);
-        Text.Anchor = previousAnchor;
-        return badge.xMax;
+        var previousColor = GUI.color;
+        var addedWidth = Text.CalcSize(added).x;
+        var removedWidth = Text.CalcSize(removed).x;
+        GUI.color = previousColor * AddedDiffColor;
+        Widgets.Label(new Rect(x, y, addedWidth + 1, 20), added);
+        x += addedWidth + 7;
+        GUI.color = previousColor * RemovedDiffColor;
+        Widgets.Label(new Rect(x, y, removedWidth + 1, 20), removed);
+        GUI.color = previousColor;
+        x += removedWidth + 8;
+
+        for (var i = 0; i < DiffSquareCount; i++)
+        {
+            var color = i < addedSquares ? AddedDiffColor
+                : i < addedSquares + removedSquares ? RemovedDiffColor : EmptyDiffColor;
+            Widgets.DrawBoxSolid(new Rect(x + i * 9, y + 5, 7, 7), color);
+        }
     }
 
-    private static void DrawRowBackground(Rect row, int index)
+    private static (int Added, int Removed) DiffSquares(int added, int removed)
     {
-        if ((index & 1) != 0)
-            Widgets.DrawAltRect(row);
-        Widgets.DrawHighlightIfMouseover(row);
+        var total = (long)added + removed;
+        if (total <= DiffSquareCount)
+            return (added, removed);
+        if (added == 0 || removed == 0)
+            return added == 0 ? (0, DiffSquareCount) : (DiffSquareCount, 0);
+        var addedSquares = Math.Clamp((int)Math.Round(added * (double)DiffSquareCount / total), 1, DiffSquareCount - 1);
+        return (addedSquares, DiffSquareCount - addedSquares);
     }
 
     private void DrawReview(Rect pane)
@@ -173,12 +187,13 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             var row = new Rect(0, i * RowHeight, content.width, RowHeight);
             var (heading, mod, ignoredId) = rows[i];
             if (mod != null || ignoredId != 0)
-                DrawRowBackground(row, i);
+                CollectionWidgets.DrawBackground(row, i);
             if (mod != null)
                 DrawMod(row, mod);
             else
             {
                 DrawLabel(new Rect(3, row.y + 10, row.width - (ignoredId == 0 ? 6 : 102), 26), heading);
+                WorkshopMenuOptions.OpenOnRightClick(row, ignoredId);
                 if (ignoredId != 0 && Widgets.ButtonText(new Rect(row.xMax - 93, row.y + 10, 93, 27), "Unignore"))
                     UnignoreMod(ignoredId);
             }
@@ -197,9 +212,12 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             ? profile.Changes.Values.Select(change => change.After).ToArray()
             : profile.Change(selected) is { } selectedChange ? [selectedChange.After] : [];
         collections.Clear();
-        collections.Add((0, $"All updated ({profile.Changes.Count})", null, null));
+        collections.Add((0, $"All updated ({profile.Changes.Count})", null, null, 0, 0));
         foreach (var (id, updated) in profile.Changes)
-            collections.Add((id, updated.After.Title, $"+{updated.Added}", $"−{updated.Removed}"));
+        {
+            var (addedSquares, removedSquares) = DiffSquares(updated.Added, updated.Removed);
+            collections.Add((id, updated.After.Title, $"+{updated.Added}", $"-{updated.Removed}", addedSquares, removedSquares));
+        }
         rows.Clear();
         if (managingIgnored)
         {
@@ -309,6 +327,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     private void DrawMod(Rect row, ReviewMod mod)
     {
         var id = mod.Mod.Id;
+        WorkshopMenuOptions.OpenOnRightClick(row, id);
         var state = states.GetValueOrDefault(id);
         if (state.Eligible)
         {
@@ -320,7 +339,9 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
 
         var status = state.Status == null ? mod.Summary : $"{mod.Summary} · {state.Status}";
         DrawLabel(new Rect(26, row.y + 1, row.width - 126, 22), mod.Mod.Title);
-        DrawLabel(new Rect(26, row.y + 23, row.width - 126, 22), status);
+        var statusRect = new Rect(26, row.y + 23, row.width - 126, 22);
+        CollectionWidgets.DrawStatus(statusRect, status);
+        TooltipHandler.TipRegion(statusRect, status);
         var action = new Rect(row.xMax - 93, row.y + 10, 93, 27);
         if (Widgets.ButtonText(action, managingIgnored ? "Restore" : "Ignore"))
             IgnoreChange(mod, !managingIgnored);
@@ -350,27 +371,15 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         if (!managingIgnored)
         {
             button.x = rect.width - 3 * buttonWidth - 12;
-            if (DrawWorkshopAction(button, $"Subscribe to {subscriptionCount}", subscriptionCount))
+            if (CollectionWidgets.ActionButton(button, $"Subscribe to {subscriptionCount}", subscriptionCount > 0))
                 Apply(Chosen(true), true);
             button.x += buttonWidth + 6;
-            if (DrawWorkshopAction(button, $"Unsubscribe from {unsubscriptionCount}", unsubscriptionCount))
+            if (CollectionWidgets.ActionButton(button, $"Unsubscribe from {unsubscriptionCount}", unsubscriptionCount > 0))
                 ConfirmUnsubscribe();
         }
         button.x = rect.width - buttonWidth;
         if (Widgets.ButtonText(button, "Close"))
             Close();
-    }
-
-    private static bool DrawWorkshopAction(Rect button, string label, int count)
-    {
-        if (count != 0)
-            return Widgets.ButtonText(button, label);
-
-        var previousColor = GUI.color;
-        GUI.color = previousColor * new Color(0.55f, 0.55f, 0.55f);
-        Widgets.ButtonText(button, label, doMouseoverSound: false, active: false);
-        GUI.color = previousColor;
-        return false;
     }
 
     private void ConfirmUnsubscribe()

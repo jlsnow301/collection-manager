@@ -19,7 +19,7 @@ internal sealed class CollectionsPage : Page
     internal CollectionsPage(Page_ModsConfig modsPage)
     {
         this.modsPage = modsPage;
-        pane = new CollectionPane(modsPage, profile);
+        pane = new CollectionPane(profile);
         layer = modsPage.layer;
         closeOnCancel = true;
         grayOutIfOtherDialogOpen = true;
@@ -188,7 +188,7 @@ internal sealed class CollectionsPage : Page
         {
             var button = new Rect(rect.x, rect.y, rect.width, 30);
             if (Widgets.ButtonText(button, "Recommendations"))
-                authors.OpenRecommendations(modsPage, profile, SelectLookupResult);
+                authors.OpenRecommendations(profile, SelectLookupResult);
             rect.yMin += 36;
             if (rect.height <= 0)
                 return;
@@ -237,9 +237,8 @@ internal sealed class CollectionsPage : Page
 
     private void DrawCollectionMenu(Rect row, CollectionListEntry item)
     {
-        if (Event.current is not { type: EventType.MouseUp, button: 1 } || !Mouse.IsOver(row))
+        if (!WorkshopMenuOptions.ConsumeContextClick(row, item.Id))
             return;
-        Event.current.Use();
         var following = item.Followed != null;
         var canToggle = following || item.Unfollowed || !profile.IsChecking(item.Id);
         var options = WorkshopMenuOptions.Create(item.Id);
@@ -264,32 +263,6 @@ internal sealed class CollectionsPage : Page
         collectionsScroll = default;
     }
 
-    private void DrawCollectionExtras(Rect rect, ref float y, ulong id, bool canAppend)
-    {
-        var hasInfo = authors.HasInfo(id);
-        if (!canAppend && !hasInfo)
-            return;
-
-        var both = canAppend && hasInfo;
-        var width = Math.Min(168, both ? (rect.width - 6) / 2 : rect.width);
-        var x = rect.x;
-        if (canAppend)
-        {
-            if (Widgets.ButtonText(new Rect(x, y, width, 28), "Preview append…"))
-                Find.WindowStack.Add(new CollectionAppendDialog(modsPage, profile, [id]));
-            x += width + 6;
-        }
-        if (hasInfo)
-        {
-            var info = new Rect(x, y, width, 28);
-            if (Mouse.IsOver(info))
-                TooltipHandler.TipRegion(info, authors.InfoTooltip(id));
-            if (Widgets.ButtonText(info, "Author info"))
-                authors.OpenInfo(id);
-        }
-        y += 36;
-    }
-
     private void DrawDetails(Rect rect, CollectionListEntry item)
     {
         if (item.Id == 0)
@@ -305,6 +278,7 @@ internal sealed class CollectionsPage : Page
         Text.Font = GameFont.Small;
         var suggestion = item.SuggestedBy is { } parent ? CollectionProvenance.Nested(parent, followed: true) : null;
         TooltipHandler.TipRegion(title, suggestion == null ? titleText : $"{suggestion}\n{titleText}");
+        DrawCollectionMenu(title, item);
 
         var collection = item.Followed ?? item.Preview;
         pane.SetCollection(collection);
@@ -344,7 +318,15 @@ internal sealed class CollectionsPage : Page
         y += 37;
         if (status != null)
             y = DrawDetailLine(rect, y, !checking && following ? $"{status} Showing the saved list." : status);
-        DrawCollectionExtras(rect, ref y, item.Id, canAppend: collection != null);
+        if (authors.HasInfo(item.Id))
+        {
+            var info = new Rect(rect.x, y, Math.Min(168, rect.width), 28);
+            if (Mouse.IsOver(info))
+                TooltipHandler.TipRegion(info, authors.InfoTooltip(item.Id));
+            if (Widgets.ButtonText(info, "Author info"))
+                authors.OpenInfo(item.Id);
+            y += 36;
+        }
         Widgets.DrawLineHorizontal(rect.x, y, rect.width);
         y += 6;
         if (collection != null && y < rect.yMax && pane.Draw(new Rect(rect.x, y, rect.width, rect.yMax - y)) is > 0 and var nestedId)
