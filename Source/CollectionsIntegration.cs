@@ -157,7 +157,17 @@ internal static class CollectionsIntegration
             var current = Profile;
             current.Update();
             if (current.TakeAnnouncements() != 0)
-                OpenChanges(current);
+                TitleScreenNotifications.QueueChangeNotification();
         }
     }
+
+    [HarmonyPatch(typeof(MainMenuDrawer), nameof(MainMenuDrawer.MainMenuOnGUI))]
+    private static class MainMenuNotificationDraw
+    {
+        private static void Postfix()
+        {
+            TitleScreenNotifications.DrawOnMainMenu();
+        }
+    }
+
 }

@@ -307,8 +307,7 @@ public sealed class CollectionProfileTests
         Actions(restarted, Original.Id).Should().BeEquivalentTo(new[] { (4UL, true), (2UL, false) });
         Actions(restarted, second.Id).Should().BeEquivalentTo(new[] { (4UL, true), (8UL, true), (6UL, false), (7UL, false) });
         Actions(restarted).Should().BeEquivalentTo(new[] { (4UL, true), (8UL, true), (2UL, false), (6UL, false), (7UL, false) });
-        restarted.ReviewMods().Should().ContainSingle(row => row.Mod.Id == 4).Which.Summary
-            .Split(" · ").Should().BeEquivalentTo("Added: Original", "Added: Second");
+        restarted.ReviewMods().Should().ContainSingle(row => row.Mod.Id == 4).Which.Summary.Should().Be("+ Added");
         restarted.ReviewMods(Original.Id).Single(row => row.Mod.Id == 3).Protection.Should().Be("Second");
     }
 
@@ -382,7 +381,7 @@ public sealed class CollectionProfileTests
 
         var row = profile.ReviewMods().Should().ContainSingle().Which;
         row.Subscription.Should().BeTrue();
-        row.Summary.Split(" · ").Should().BeEquivalentTo("Removed: Original", "Added: Second");
+        row.Summary.Should().Be("+ Added · − Removed");
         profile.ReviewMods(Original.Id).Should().ContainSingle().Which.Protection.Should().Be("Second");
 
         profile.SetIgnored(moved.Id, true).Should().BeTrue();

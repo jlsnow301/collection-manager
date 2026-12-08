@@ -297,15 +297,14 @@ internal sealed class CollectionProfile
                 else if (!added && removed && protection == null)
                     subscription = false;
             }
-            var summary = string.Join(" · ", entries.Select(delta =>
-                $"{ChangeLabel(delta.Change)}: {changes[delta.CollectionId].After.Title}"));
+            var updated = entries.Any(delta => delta.Change.Before != null && delta.Change.After != null);
+            var summary = added && removed ? "+ Added · − Removed" : added ? "+ Added" : removed ? "− Removed" : "Updated";
+            if (updated && (added || removed))
+                summary += " · Updated";
             yield return new(mod, entries, subscription, summary, protection);
         }
     }
 
-    private static string ChangeLabel(ModChange change) => change.Before == null ? "Added"
-        : change.After == null ? "Removed"
-        : change.Before.Title != change.After.Title ? $"Renamed from {change.Before.Title}" : "Updated";
     internal bool IsChecking(ulong id) => requests.ContainsKey(id);
 
     internal string Progress(ulong id) => requests.GetValueOrDefault(id)?.Progress;

@@ -4,6 +4,8 @@ Follow Steam Workshop collections from the Mods screen. Following a collection k
 
 Hover a suggested collection to see whether it came from a collection you follow or from a mod referral. Mod referrals and **Author info** show the providing mod’s package ID and name. Attribution identifies the source; it is not an endorsement.
 
+When a followed collection changes, Collections shows a popup on the title screen. In **Options → Mod settings → Collections**, change this to a top-left notice or turn notifications off. You can still review changes from the Mods screen.
+
 ## For mod authors
 
 Put `ModCollection.json` in your mod’s `About` directory, next to `About.xml`:
