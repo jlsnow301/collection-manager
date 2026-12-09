@@ -17,7 +17,13 @@ internal static class WorkshopCollections
 {
     private const string Api = "https://api.steampowered.com/ISteamRemoteStorage/";
     private const int RimWorldApp = 294100;
-    private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false });
+    private const int DetailBatchSize = 100;
+    private const int DetailBatchTimeoutSeconds = 20;
+    private const int MaxDetailTimeoutSeconds = 120;
+    private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = Timeout.InfiniteTimeSpan
+    };
 
     private static bool TryNumber(string text, out ulong id) =>
         ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id != 0;
@@ -52,8 +58,8 @@ internal static class WorkshopCollections
 
     internal static async Task<WorkshopCollection> Fetch(ulong id, Action<string> reportProgress, HttpClient client)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        using var collection = await Post(client, "GetCollectionDetails", "collectioncount", [id], timeout.Token).ConfigureAwait(false);
+        using var collectionTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(DetailBatchTimeoutSeconds));
+        using var collection = await Post(client, "GetCollectionDetails", "collectioncount", [id], collectionTimeout.Token).ConfigureAwait(false);
         var roots = Rows(collection, "collectiondetails");
         if (roots.GetArrayLength() != 1 || ReadId(roots[0]) != id)
             throw new InvalidDataException("Steam did not return the requested collection.");
@@ -70,8 +76,11 @@ internal static class WorkshopCollections
                     children.Add((child, row.GetProperty("sortorder").GetInt32(), row.GetProperty("filetype").GetInt32() == 2));
             }
         var ordered = children.OrderBy(child => child.Order).DistinctBy(child => child.Id).ToArray();
+        var batchCount = (ordered.Length + 1 + DetailBatchSize - 1) / DetailBatchSize;
+        var timeoutSeconds = Math.Min(MaxDetailTimeoutSeconds, DetailBatchTimeoutSeconds * batchCount);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
         var details = new Dictionary<ulong, (string Title, bool Available)>();
-        foreach (var batch in ordered.Select(child => child.Id).Prepend(id).Chunk(100))
+        foreach (var batch in ordered.Select(child => child.Id).Prepend(id).Chunk(DetailBatchSize))
         {
             reportProgress($"Loading Workshop details ({details.Count} / {ordered.Length + 1})…");
             using var response = await Post(client, "GetPublishedFileDetails", "itemcount", batch, timeout.Token).ConfigureAwait(false);

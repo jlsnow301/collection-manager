@@ -6,4 +6,6 @@ The title-menu smoke harness reported a nonempty `WindowStack.Count` without sup
 
 The installed-API probe initially looked for a global `ilspycmd` shim that was not present. The cached `ilspycmd.cmd` in the prior temporary tool directory worked; `rwapi doctor` confirmed the installed assembly and extractor.
 
+The performance regression tests initially failed to compile without `using System` for `Array`. The startup test also tried to consume announcements before the queued lookup wave drained; the title-screen announcement intentionally waits for all queued lookups.
+
 Reusable verification guidance lives in the [local RimWorld modding skill](.omp/skills/rimworld-modding-local/SKILL.md#references).

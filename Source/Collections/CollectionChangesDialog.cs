@@ -33,7 +33,8 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     private readonly List<(ulong Id, string Title, string Added, string Removed, int AddedSquares, int RemovedSquares)> collections = new();
     private int subscriptionCount;
     private int unsubscriptionCount;
-    private long subscriptionVersion;
+    private long installedVersion = -1;
+    private bool eligibilityRefreshRequired;
     private long refreshAt;
     private bool steamOnline;
     private readonly List<(string Heading, ReviewMod Mod, ulong IgnoredId)> rows = new();
@@ -60,14 +61,15 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         Widgets.Label(new Rect(0, 0, rect.width - 30, 32), managingIgnored ? "Manage ignored mods" : "Collection Changes");
         Text.Font = GameFont.Small;
         var online = CollectionsIntegration.SteamOnline;
-        DrawLabel(new Rect(0, 34, rect.width, 24), online
-            ? "Changes Steam Workshop subscriptions, not enabled mods or load order."
+        DrawLabel(new Rect(0, 34, rect.width, 22), online
+            ? "Changes manage Steam subscriptions, not enabled mods or load order."
             : "Steam is offline. You can still review and ignore changes.");
+        DrawLabel(new Rect(0, 56, rect.width, 22), "Bulk Workshop requests run only on the title screen and pause while a save is loaded.");
 
         if (selected != 0 && profile.Change(selected) == null)
             Select(0, managingIgnored);
         RefreshRows();
-        var top = 62f;
+        var top = 84f;
         if (profile.IgnoreLoadError is { } error)
         {
             var height = Text.CalcHeight(error, rect.width);
@@ -89,6 +91,94 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         DrawFooter(rect);
         Text.Font = oldFont;
     }
+    private void RefreshRows()
+    {
+        if (renderedVersion == profile.ReviewVersion)
+            return;
+        renderedVersion = profile.ReviewVersion;
+        reviewRefreshedThisFrame = true;
+        eligibilityRefreshRequired = true;
+        renderedSnapshots = managingIgnored ? [] : selected == 0
+            ? profile.Changes.Values.Select(change => change.After).ToArray()
+            : profile.Change(selected) is { } selectedChange ? [selectedChange.After] : [];
+        collections.Clear();
+        collections.Add((0, $"All updated ({profile.Changes.Count})", null, null, 0, 0));
+        foreach (var (id, updated) in profile.Changes)
+        {
+            var (addedSquares, removedSquares) = DiffSquares(updated.Added, updated.Removed);
+            collections.Add((id, updated.After.Title, $"+{updated.Added}", $"-{updated.Removed}", addedSquares, removedSquares));
+        }
+        rows.Clear();
+        if (managingIgnored)
+        {
+            BuildIgnoredRows();
+            return;
+        }
+
+        var groups = profile.ReviewMods(selected).ToLookup(mod => mod.Deltas[0].CollectionId);
+        foreach (var (id, change) in profile.Changes)
+        {
+            if (selected != 0 && id != selected)
+                continue;
+            rows.Add((change.Details.Length == 0 ? change.After.Title : $"{change.After.Title} · {change.Details}", null, 0));
+            foreach (var mod in groups[id])
+                rows.Add((null, mod, 0));
+            if (selected != 0 && !groups.Contains(id) && change.Mods.Count != 0)
+                rows.Add(("No mod changes left in this view.", null, 0));
+        }
+        if (rows.Count == 0)
+            rows.Add(("No collection changes to review.", null, 0));
+    }
+
+    private void BuildIgnoredRows()
+    {
+        rows.Add(("Ignored changes · this session", null, 0));
+        var dismissed = profile.ReviewMods(dismissed: true).ToArray();
+        if (dismissed.Length == 0)
+            rows.Add(("No ignored changes.", null, 0));
+        else
+        {
+            var sourceNames = new Dictionary<ulong, string>();
+            string SourceName(ulong collectionId)
+            {
+                if (!sourceNames.TryGetValue(collectionId, out var name))
+                {
+                    name = profile.Change(collectionId)?.After.Title;
+                    sourceNames.Add(collectionId, string.IsNullOrWhiteSpace(name) ? "Unknown collection" : name);
+                }
+                return sourceNames[collectionId];
+            }
+
+            var groups = new Dictionary<ulong, List<ReviewMod>>();
+            foreach (var mod in dismissed)
+                foreach (var source in mod.Deltas.GroupBy(delta => delta.CollectionId))
+                {
+                    if (!groups.TryGetValue(source.Key, out var mods))
+                        groups.Add(source.Key, mods = new());
+                    mods.Add(mod with { Deltas = source.ToArray() });
+                }
+
+            foreach (var (sourceId, mods) in groups.OrderBy(group => SourceName(group.Key), StringComparer.Ordinal).ThenBy(group => group.Key))
+            {
+                rows.Add(($"From {SourceName(sourceId)} ({sourceId})", null, 0));
+                foreach (var mod in mods)
+                    rows.Add((null, mod, 0));
+            }
+        }
+
+        rows.Add(("Always ignored additions", null, 0));
+        var ignored = profile.IgnoredEntries().ToArray();
+        if (ignored.Length == 0)
+            rows.Add(("No mods are always ignored.", null, 0));
+        else
+            foreach (var group in ignored.GroupBy(entry => entry.Source, StringComparer.Ordinal))
+            {
+                rows.Add(($"Source: {group.Key ?? "Unknown source"}", null, 0));
+                foreach (var entry in group)
+                    rows.Add((string.IsNullOrWhiteSpace(entry.Title) ? $"Workshop item {entry.Id}" : entry.Title, null, entry.Id));
+            }
+    }
+
 
     private void DrawCollections(Rect pane)
     {
@@ -201,65 +291,20 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         Widgets.EndScrollView();
     }
 
-    private void RefreshRows()
-    {
-        if (renderedVersion == profile.ReviewVersion)
-            return;
-        renderedVersion = profile.ReviewVersion;
-        reviewRefreshedThisFrame = true;
-        refreshAt = 0;
-        renderedSnapshots = managingIgnored ? [] : selected == 0
-            ? profile.Changes.Values.Select(change => change.After).ToArray()
-            : profile.Change(selected) is { } selectedChange ? [selectedChange.After] : [];
-        collections.Clear();
-        collections.Add((0, $"All updated ({profile.Changes.Count})", null, null, 0, 0));
-        foreach (var (id, updated) in profile.Changes)
-        {
-            var (addedSquares, removedSquares) = DiffSquares(updated.Added, updated.Removed);
-            collections.Add((id, updated.After.Title, $"+{updated.Added}", $"-{updated.Removed}", addedSquares, removedSquares));
-        }
-        rows.Clear();
-        if (managingIgnored)
-        {
-            rows.Add(("Ignored changes · this session", null, 0));
-            foreach (var mod in profile.ReviewMods(dismissed: true))
-                rows.Add((null, mod, 0));
-            if (rows.Count == 1)
-                rows.Add(("No ignored changes.", null, 0));
-            rows.Add(("Always ignored additions", null, 0));
-            if (profile.IgnoredMods.Count == 0)
-                rows.Add(("No mods are always ignored.", null, 0));
-            foreach (var id in profile.IgnoredMods.Order())
-                rows.Add((profile.FindReviewMod(id)?.Title ?? $"Workshop item {id}", null, id));
-            return;
-        }
-
-        var groups = profile.ReviewMods(selected).ToLookup(mod => mod.Deltas[0].CollectionId);
-        foreach (var (id, change) in profile.Changes)
-        {
-            if (selected != 0 && id != selected)
-                continue;
-            rows.Add((change.Details.Length == 0 ? change.After.Title : $"{change.After.Title} · {change.Details}", null, 0));
-            foreach (var mod in groups[id])
-                rows.Add((null, mod, 0));
-            if (selected != 0 && !groups.Contains(id) && change.Mods.Count != 0)
-                rows.Add(("No mod changes left in this view.", null, 0));
-        }
-        if (rows.Count == 0)
-            rows.Add(("No collection changes to review.", null, 0));
-    }
 
     private int SelectedCount => subscriptionCount + unsubscriptionCount;
 
-    private void RefreshEligibility(bool online, bool force = false)
+    private void RefreshEligibility(bool online)
     {
         var now = Environment.TickCount64;
-        var version = CollectionsIntegration.SubscriptionVersion;
-        if (!force && online == steamOnline && version == subscriptionVersion && now < refreshAt)
+        var installedIndexVersion = CollectionsIntegration.InstalledVersion;
+        var urgent = eligibilityRefreshRequired || online != steamOnline || installedIndexVersion != installedVersion;
+        if (!urgent && now < refreshAt)
             return;
         refreshAt = now + 500;
         steamOnline = online;
-        subscriptionVersion = version;
+        installedVersion = installedIndexVersion;
+        eligibilityRefreshRequired = false;
         states.Clear();
         eligible.Clear();
         subscriptionCount = unsubscriptionCount = 0;
@@ -388,7 +433,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         var chosen = Chosen(false).ToArray();
         var confirmed = chosen.SelectMany(mod => mod.Deltas).ToHashSet();
         var names = string.Join("\n", chosen.Select(mod => $"• {mod.Mod.Title}"));
-        Find.WindowStack.Add(new Dialog_MessageBox($"Unsubscribe from these Workshop mods?\n\n{names}",
+        Find.WindowStack.Add(new Dialog_MessageBox($"Unsubscribe from these Workshop mods?\n\n{names}\n\nRequests run only on the title screen and pause while a save is loaded.",
             "Unsubscribe", () => Apply(profile.ReviewMods(scope).Where(mod => mod.Subscription == false && mod.Deltas.Any(confirmed.Contains)), false),
             "Cancel", buttonADestructive: true) { closeOnAccept = false });
     }
@@ -397,13 +442,11 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     {
         var queued = 0;
         foreach (var mod in mods)
-            if (CollectionsIntegration.SetSubscription(mod.Mod.Id, subscribe, profile))
+            if (CollectionsIntegration.QueueSubscription(mod.Mod.Id, subscribe, profile))
                 queued++;
-        feedback = queued == 0 ? "No Workshop requests started. Check the mod rows for status."
-            : $"Started {queued} Workshop request(s). Check the mod rows for status.";
+        feedback = queued == 0 ? "No Workshop requests queued. Check the mod rows for status."
+            : $"Queued {queued} Workshop request(s). Check the mod rows for status.";
         undoIgnore = null;
-        RefreshRows();
-        RefreshEligibility(CollectionsIntegration.SteamOnline, force: true);
     }
 
     private void MarkReviewed()

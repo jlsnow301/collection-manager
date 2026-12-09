@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 
 namespace Collections;
@@ -14,16 +13,16 @@ internal sealed class CollectionSubscriptionSelection
     internal bool IsEligible(ulong id) => eligible.Contains(id);
     internal bool IsSelected(ulong id) => selectByDefault != exceptions.Contains(id);
 
-    internal void Refresh(WorkshopMember[] members, Func<ulong, bool> isIgnored, Func<ulong, bool> canSubscribe)
+    internal void ClearEligibility()
     {
         eligible.Clear();
         SelectedCount = 0;
-        foreach (var member in members)
-        {
-            if (!member.IsCollection && member.Available && !isIgnored(member.Id) && canSubscribe(member.Id) &&
-                eligible.Add(member.Id) && IsSelected(member.Id))
-                SelectedCount++;
-        }
+    }
+
+    internal void AddEligible(ulong id)
+    {
+        if (eligible.Add(id) && IsSelected(id))
+            SelectedCount++;
     }
 
     internal void SetAll(bool selected)

@@ -46,12 +46,17 @@ internal static class AddonsBottomButtons
             return;
         }
 
+        var names = targets.Select(target => target.Name).ToLineList();
         Find.WindowStack.Add(Dialog_MessageBox.CreateConfirmation(
-            "ConfirmUnsubscribeFromMultiple".Translate(targets.Select(target => target.Name).ToLineList()), () =>
+            $"{"ConfirmUnsubscribeFromMultiple".Translate(names)}\n\nRequests run only on the title screen and pause while a save is loaded.", () =>
             {
                 foreach (var target in targets)
-                    if (CollectionsIntegration.SetSubscription(target.Id, subscribe: false))
-                        target.Mod.enabled = false;
+                    CollectionsIntegration.QueueSubscription(target.Id, subscribe: false, started: () =>
+                    {
+                        if (Find.WindowStack.WindowOfType<Page_ModsConfig>() == page &&
+                            CollectionsIntegration.Installed(target.Id) == target.Mod)
+                            target.Mod.enabled = false;
+                    });
             }, destructive: true));
     }
 

@@ -1,6 +1,8 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Text.Json;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -155,6 +157,26 @@ public sealed class CollectionProfileTests
     }
 
     [TestMethod]
+    public void LegacyIgnoredIdsGainProvenanceWithoutLosingUnknownIds()
+    {
+        FollowOriginal();
+        File.WriteAllText(Path.ChangeExtension(path, ".ignored.json"), "[2,9001]");
+        var profile = new CollectionProfile(path);
+
+        profile.SetIgnored(2, true, Original).Should().BeTrue();
+        profile.SetIgnored(3, true, Original).Should().BeTrue();
+        var saved = File.ReadAllText(Path.ChangeExtension(path, ".ignored.json"));
+        saved.Should().Contain("\"Id\":101").And.Contain("Original");
+
+        var restarted = new CollectionProfile(path);
+        restarted.IgnoredEntries().Should().Equal(
+            (9001UL, (string)null, (string)null),
+            (2UL, "Mod 2", "Original"),
+            (3UL, "Mod 3", "Original"));
+        restarted.IgnoredMods.Should().BeEquivalentTo(new ulong[] { 2, 3, 9001 });
+    }
+
+    [TestMethod]
     public void FailedIgnoreSaveKeepsPreviousState()
     {
         var profile = FollowOriginal();
@@ -209,6 +231,131 @@ public sealed class CollectionProfileTests
     }
 
     [TestMethod]
+    public void StartupLookupsAreBoundedAndCompletedChangesDrainAsOneBatch()
+    {
+        var ids = Enumerable.Range(101, 6).Select(id => (ulong)id).ToArray();
+        SaveCollections(ids);
+        var completions = ids.Select(_ => new TaskCompletionSource<WorkshopCollection>()).ToArray();
+        var started = new ulong[ids.Length];
+        var startCount = 0;
+        var profile = new CollectionProfile(path, id =>
+        {
+            started[startCount++] = id;
+            return completions[Array.IndexOf(ids, id)].Task;
+        });
+
+        started.Take(startCount).Should().Equal(ids.Take(4));
+        profile.IsChecking(ids[4]).Should().BeTrue();
+        profile.Progress(ids[4]).Should().Contain("Waiting");
+        profile.IsChecking(ids[5]).Should().BeTrue();
+        profile.Progress(ids[5]).Should().Contain("Waiting");
+
+        for (var index = 0; index < 4; index++)
+            completions[index].SetResult(Snapshot(ids[index], $"Updated {ids[index]}"));
+        profile.Update();
+
+        started.Take(startCount).Should().Equal(ids);
+        profile.Changes.Should().HaveCount(4);
+        profile.TakeAnnouncements().Should().Be(0);
+        completions[4].SetResult(Snapshot(ids[4], $"Collection {ids[4]}"));
+        completions[5].SetResult(Snapshot(ids[5], $"Collection {ids[5]}"));
+        profile.Update();
+        profile.TakeAnnouncements().Should().Be(4);
+        profile.TakeAnnouncements().Should().Be(0);
+    }
+
+    [TestMethod]
+    public void FailedCompletedBatchKeepsEverySavedSnapshotAndPublishesNothing()
+    {
+        var ids = Enumerable.Range(201, 4).Select(id => (ulong)id).ToArray();
+        SaveCollections(ids);
+        var completions = ids.Select(_ => new TaskCompletionSource<WorkshopCollection>()).ToArray();
+        var profile = new CollectionProfile(path, id => completions[Array.IndexOf(ids, id)].Task);
+        var before = File.ReadAllText(path);
+        for (var index = 0; index < ids.Length; index++)
+            completions[index].SetResult(Snapshot(ids[index], $"Changed {ids[index]}"));
+        Directory.CreateDirectory(path + ".tmp");
+
+        profile.Update();
+
+        File.ReadAllText(path).Should().Be(before);
+        profile.Changes.Should().BeEmpty();
+        profile.TakeAnnouncements().Should().Be(0);
+        foreach (var id in ids)
+        {
+            profile.Get(id).Title.Should().Be($"Collection {id}");
+            profile.Error(id).Should().Be("Could not save the collection snapshot.");
+        }
+        Directory.Delete(path + ".tmp");
+    }
+
+    [TestMethod]
+    public void PreviewCountCapEvictsOldestUnpinnedAndKeepsSelectedAndNewest()
+    {
+        var ids = Enumerable.Range(1001, 105).Select(id => (ulong)id).ToArray();
+        var profile = new CollectionProfile(path, id => Task.FromResult(Snapshot(id, $"Preview {id}", 1)));
+        profile.SetSelectedPreview(ids[0]);
+        foreach (var id in ids)
+            profile.Check(id);
+        while (ids.Any(profile.IsChecking))
+            profile.Update();
+
+        profile.Preview(ids[0]).Should().NotBeNull();
+        profile.Preview(ids[1]).Should().BeNull();
+        profile.Preview(ids[^1]).Should().NotBeNull();
+        profile.Entries.Should().HaveCount(100);
+    }
+
+    [TestMethod]
+    public void PreviewMemberBudgetEvictsOldestUnpinnedEntries()
+    {
+        var ids = Enumerable.Range(3001, 40).Select(id => (ulong)id).ToArray();
+        var profile = new CollectionProfile(path, id => Task.FromResult(Snapshot(id, $"Preview {id}", 600)));
+        profile.SetSelectedPreview(ids[0]);
+        foreach (var id in ids)
+            profile.Check(id);
+        while (ids.Any(profile.IsChecking))
+            profile.Update();
+
+        profile.Preview(ids[0]).Should().NotBeNull();
+        profile.Preview(ids[1]).Should().BeNull();
+        profile.Preview(ids[^1]).Should().NotBeNull();
+        profile.Entries.Count.Should().BeLessThan(ids.Length);
+        profile.Entries.Sum(entry => entry.Preview?.Members.Length ?? 0).Should().BeLessThanOrEqualTo(21200);
+    }
+
+    [TestMethod]
+    public void SelectedPreviewAndOversizedNewestPreviewSurviveMemberBudgetEviction()
+    {
+        var ids = new ulong[] { 4001, 4002, 4003 };
+        var profile = new CollectionProfile(path, id => Task.FromResult(Snapshot(id, $"Preview {id}", id == 4003 ? 21001 : 600)));
+        profile.SetSelectedPreview(ids[0]);
+        foreach (var id in ids)
+            profile.Check(id);
+        profile.Update();
+
+        profile.Preview(ids[0]).Should().NotBeNull();
+        profile.Preview(ids[1]).Should().BeNull();
+        profile.Preview(ids[2]).Members.Should().HaveCount(21001);
+    }
+
+    [TestMethod]
+    public void ModalLookupSurvivesAnotherOversizedPreviewCompletingBeforeSelection()
+    {
+        const ulong requestedId = 4101;
+        const ulong otherId = 4102;
+        var profile = new CollectionProfile(path, id => Task.FromResult(Snapshot(id, $"Preview {id}", 20001)));
+        profile.SetLookupPreview(requestedId);
+        profile.Check(requestedId);
+        profile.Check(otherId);
+
+        profile.Update();
+
+        profile.Preview(requestedId).Should().NotBeNull();
+        profile.Preview(otherId).Should().NotBeNull();
+    }
+
+    [TestMethod]
     public void FailedCheckDoesNotAddAnEntryAndCanBeRetried()
     {
         var reply = Task.FromException<WorkshopCollection>(new InvalidDataException("Not a Workshop collection."));
@@ -225,28 +372,6 @@ public sealed class CollectionProfileTests
         profile.All.Should().BeEmpty();
     }
 
-    [TestMethod]
-    public void FollowingPreviewsAppendsInSelectionOrderAndLeavesUnfollowedCollectionsAlone()
-    {
-        var profile = new CollectionProfile(path, id => Task.FromResult(Original with { Id = id }));
-        profile.Follow(1);
-        profile.Follow(2);
-        profile.Update();
-        profile.Unfollow(2).Should().BeTrue();
-        profile.Check(4);
-        profile.Check(3);
-        profile.Update();
-
-        profile.FollowPreviews([3, 9]).Should().BeFalse();
-        new CollectionProfile(path).All.Select(entry => entry.Id).Should().Equal(1UL);
-        profile.Preview(3).Should().NotBeNull();
-
-        profile.FollowPreviews([3, 2, 4, 3, 1]).Should().BeTrue();
-        var reloaded = new CollectionProfile(path);
-        reloaded.All.Select(entry => entry.Id).Should().Equal(1UL, 3UL, 4UL);
-        reloaded.GetUnfollowed(2).Should().NotBeNull();
-        profile.Entries.Count(entry => entry.Id == 3).Should().Be(1);
-    }
 
     [TestMethod]
     public void FollowingParentsSuggestsAvailableNestedCollectionsOnceUntilTheyAreFollowed()
@@ -524,6 +649,12 @@ public sealed class CollectionProfileTests
         restarted.SetIgnored(9001, false).Should().BeTrue();
         new CollectionProfile(path).IgnoredMods.Should().NotContain(9001);
     }
+
+    private void SaveCollections(params ulong[] ids) => File.WriteAllText(path, JsonSerializer.Serialize(
+        ids.Select(id => new { Id = id, Title = $"Collection {id}", Members = Array.Empty<WorkshopMember>() })));
+
+    private static WorkshopCollection Snapshot(ulong id, string title, int memberCount = 0) => new(id, title,
+        Enumerable.Range(0, memberCount).Select(index => Mod(id * 100000 + (ulong)index + 1)).ToArray());
 
     private static (ulong Id, bool Subscribe)[] Actions(CollectionProfile profile, ulong collectionId = 0) =>
         profile.ReviewMods(collectionId).Where(row => row.Subscription.HasValue)

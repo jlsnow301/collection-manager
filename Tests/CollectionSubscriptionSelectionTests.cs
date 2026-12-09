@@ -1,3 +1,4 @@
+using System;
 using FluentAssertions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -20,7 +21,7 @@ public sealed class CollectionSubscriptionSelectionTests
     public void DefaultAndSelectAllSkipIgnoredAndIneligibleMods()
     {
         var selection = new CollectionSubscriptionSelection();
-        selection.Refresh(Members, id => id == 3, id => id != 6);
+        Refresh(selection, Members, id => id == 3, id => id != 6);
         selection.SelectedIds().Should().BeEquivalentTo(new ulong[] { 1, 2 });
 
         selection.SetSelected(2, false);
@@ -36,16 +37,16 @@ public sealed class CollectionSubscriptionSelectionTests
     public void ClearAllowsPickingOnlySomeAndRefreshDropsNewlyIgnoredOrSubscribedMods()
     {
         var selection = new CollectionSubscriptionSelection();
-        selection.Refresh(Members, id => id == 3, id => id != 6);
+        Refresh(selection, Members, id => id == 3, id => id != 6);
         selection.SetAll(false);
         selection.SetSelected(2, true);
         selection.SelectedIds().Should().Equal(2UL);
 
-        selection.Refresh(Members, id => id is 2 or 3, id => id is not (1 or 6));
+        Refresh(selection, Members, id => id is 2 or 3, id => id is not (1 or 6));
         selection.SelectedIds().Should().BeEmpty();
         selection.SelectedCount.Should().Be(0);
 
-        selection.Refresh(Members, id => id == 3, id => id is not (1 or 6));
+        Refresh(selection, Members, id => id == 3, id => id is not (1 or 6));
         selection.SelectedIds().Should().Equal(2UL);
     }
 
@@ -57,17 +58,26 @@ public sealed class CollectionSubscriptionSelectionTests
         for (var index = 0; index < members.Length; index++)
             members[index] = new((ulong)index + 1, $"Mod {index + 1}", false, true);
 
-        selection.Refresh(members, _ => false, _ => true);
+        Refresh(selection, members, _ => false, _ => true);
         selection.SetAll(false);
         selection.SetSelected(1, true);
-        selection.Refresh(members, _ => false, _ => true);
+        Refresh(selection, members, _ => false, _ => true);
         selection.SelectedIds().Should().Equal(1UL);
 
         selection.SetAll(true);
         selection.SelectedIds().Should().HaveCount(300).And.Contain(300UL);
         selection.SetSelected(300, false);
-        selection.Refresh(members, id => id == 300, _ => true);
-        selection.Refresh(members, _ => false, _ => true);
+        Refresh(selection, members, id => id == 300, _ => true);
+        Refresh(selection, members, _ => false, _ => true);
         selection.SelectedIds().Should().HaveCount(299).And.NotContain(300UL);
+    }
+
+    private static void Refresh(CollectionSubscriptionSelection selection, WorkshopMember[] members,
+        Func<ulong, bool> isIgnored, Func<ulong, bool> canSubscribe)
+    {
+        selection.ClearEligibility();
+        foreach (var member in members)
+            if (!member.IsCollection && member.Available && !isIgnored(member.Id) && canSubscribe(member.Id))
+                selection.AddEligible(member.Id);
     }
 }

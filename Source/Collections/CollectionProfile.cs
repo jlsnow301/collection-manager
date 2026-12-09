@@ -93,6 +93,9 @@ internal sealed class CollectionProfile
         internal WorkshopCollection ReviewedSnapshot() => new(Id, Reviewed.Title, Reviewed.Members);
     }
 
+    private sealed record IgnoredSource(ulong Id, string Title);
+    private sealed record SavedIgnored(HashSet<ulong> Ids, Dictionary<ulong, IgnoredSource> Sources);
+
     private sealed class Lookup(bool follow)
     {
         internal readonly bool Follow = follow;
@@ -101,13 +104,24 @@ internal sealed class CollectionProfile
         internal bool DiscardResult;
     }
 
+    private const int MaxConcurrentLookups = 4;
+    private const int MaxPreviews = 100;
+    private const int MaxPreviewMemberBudget = 20000;
     private readonly string path;
     private readonly string ignoredPath;
     private readonly HashSet<ulong> ignored = new();
+    private readonly Dictionary<ulong, IgnoredSource> ignoredSources = new();
     private readonly Func<ulong, Task<WorkshopCollection>> fetch;
     private readonly Dictionary<ulong, Lookup> requests = new();
+    private readonly Queue<ulong> queuedRequests = new();
     private readonly List<WorkshopCollection> previews = new();
+    private readonly Dictionary<ulong, WorkshopCollection> collectionsById = new();
+    private readonly Dictionary<ulong, WorkshopCollection> unfollowedById = new();
     private IReadOnlyList<CollectionListEntry> entries;
+    private ulong? selectedPreviewId;
+    private ulong? lookupPreviewId;
+    private readonly List<ulong> activeRequestIds = new(MaxConcurrentLookups);
+    private long previewMemberCount;
     private readonly Dictionary<ulong, string> errors = new();
     private readonly Dictionary<ulong, CollectionChange> changes = new();
     private Dictionary<ulong, WorkshopCollection> reviewed = new();
@@ -117,6 +131,7 @@ internal sealed class CollectionProfile
     internal long IgnoreVersion { get; private set; }
     private WorkshopCollection[] collections = [];
     private WorkshopCollection[] unfollowed = [];
+
 
     internal CollectionProfile(string path, Func<ulong, Task<WorkshopCollection>> fetch = null)
     {
@@ -136,6 +151,10 @@ internal sealed class CollectionProfile
             reviewed = saved.Where(entry => !entry.Unfollowed).ToDictionary(entry => entry.Id,
                 entry => entry.Reviewed == null ? entry.Snapshot() : entry.ReviewedSnapshot());
             foreach (var collection in collections)
+                collectionsById.Add(collection.Id, collection);
+            foreach (var collection in unfollowed)
+                unfollowedById.Add(collection.Id, collection);
+            foreach (var collection in collections)
                 if (CollectionChange.Between(reviewed[collection.Id], collection) is { } change)
                     changes.Add(collection.Id, change);
         }
@@ -150,7 +169,22 @@ internal sealed class CollectionProfile
         try
         {
             using var file = File.OpenRead(ignoredPath);
-            ignored = JsonSerializer.Deserialize<HashSet<ulong>>(file) ?? throw new JsonException();
+            using var document = JsonDocument.Parse(file);
+            if (document.RootElement.ValueKind == JsonValueKind.Array)
+                ignored.UnionWith(document.RootElement.Deserialize<HashSet<ulong>>() ?? throw new JsonException());
+            else if (document.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                var saved = document.RootElement.Deserialize<SavedIgnored>() ?? throw new JsonException();
+                if (saved.Ids == null || saved.Sources == null || saved.Ids.Contains(0) ||
+                    saved.Sources.Any(entry => !saved.Ids.Contains(entry.Key) || entry.Value == null ||
+                        entry.Value.Id == 0 || entry.Value.Title == null))
+                    throw new JsonException();
+                ignored.UnionWith(saved.Ids);
+                foreach (var source in saved.Sources)
+                    ignoredSources.Add(source.Key, source.Value);
+            }
+            else
+                throw new JsonException();
         }
         catch (FileNotFoundException)
         {
@@ -170,34 +204,74 @@ internal sealed class CollectionProfile
     internal bool AllowsSubscription(ulong id) => IgnoreLoadError == null && !IsIgnored(id);
     internal IReadOnlyCollection<ulong> IgnoredMods => ignored;
 
-    internal bool SetIgnored(ulong id, bool value)
+    internal bool SetIgnored(ulong id, bool value, WorkshopCollection source = null)
     {
         if (IgnoreLoadError != null)
             return false;
-        if (!(value ? ignored.Add(id) : ignored.Remove(id)))
+
+        var wasIgnored = ignored.Contains(id);
+        ignoredSources.TryGetValue(id, out var previousSource);
+        var nextSource = value && source is { Id: > 0, Title: not null }
+            ? new IgnoredSource(source.Id, source.Title)
+            : value ? previousSource : null;
+        if (wasIgnored == value && Equals(previousSource, nextSource))
             return true;
+
+        if (value)
+            ignored.Add(id);
+        else
+            ignored.Remove(id);
+        if (nextSource == null)
+            ignoredSources.Remove(id);
+        else
+            ignoredSources[id] = nextSource;
         try
         {
-            SaveFile(ignoredPath, ignored);
+            SaveFile(ignoredPath, new SavedIgnored(ignored, ignoredSources));
             IgnoreVersion++;
             ReviewVersion++;
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            if (value)
-                ignored.Remove(id);
-            else
+            if (wasIgnored)
                 ignored.Add(id);
+            else
+                ignored.Remove(id);
+            if (previousSource == null)
+                ignoredSources.Remove(id);
+            else
+                ignoredSources[id] = previousSource;
             return false;
         }
     }
 
+    internal IEnumerable<(ulong Id, string Title, string Source)> IgnoredEntries()
+    {
+        var titles = new Dictionary<ulong, string>();
+        foreach (var collection in collections)
+            foreach (var member in collection.Members)
+                if (!member.IsCollection)
+                    titles.TryAdd(member.Id, member.Title);
+        foreach (var change in changes.Values)
+            foreach (var delta in change.Mods)
+                if (!delta.Mod.IsCollection)
+                    titles.TryAdd(delta.Mod.Id, delta.Mod.Title);
+
+        return ignored.Select(id => (
+                Id: id,
+                Title: titles.GetValueOrDefault(id),
+                Source: ignoredSources.GetValueOrDefault(id)?.Title))
+            .OrderBy(entry => entry.Source, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.Title, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.Id);
+    }
+
     internal IReadOnlyList<WorkshopCollection> All => collections;
     internal IReadOnlyList<CollectionListEntry> Entries => entries ??= BuildEntries();
-    internal WorkshopCollection Get(ulong id) => Array.Find(collections, entry => entry.Id == id);
+    internal WorkshopCollection Get(ulong id) => collectionsById.GetValueOrDefault(id);
     internal int UnfollowedCount => unfollowed.Length;
-    internal WorkshopCollection GetUnfollowed(ulong id) => Array.Find(unfollowed, entry => entry.Id == id);
+    internal WorkshopCollection GetUnfollowed(ulong id) => unfollowedById.GetValueOrDefault(id);
     internal string Error(ulong id) => errors.GetValueOrDefault(id);
     internal CollectionChange Change(ulong id) => changes.GetValueOrDefault(id);
     internal IReadOnlyDictionary<ulong, CollectionChange> Changes => changes;
@@ -311,35 +385,9 @@ internal sealed class CollectionProfile
 
     internal WorkshopCollection Preview(ulong id) => previews.Find(entry => entry.Id == id);
 
-    internal bool FollowPreviews(IReadOnlyList<ulong> ids)
-    {
-        if (LoadError != null)
-            return false;
-        var accepted = new HashSet<ulong>();
-        var additions = new List<WorkshopCollection>();
-        foreach (var id in ids)
-        {
-            if (Get(id) != null || GetUnfollowed(id) != null || !accepted.Add(id))
-                continue;
-            if (Preview(id) is not { } preview)
-                return false;
-            additions.Add(preview);
-        }
-        if (additions.Count == 0)
-            return true;
-        try
-        {
-            Save([..collections, ..additions]);
-            previews.RemoveAll(entry => accepted.Contains(entry.Id));
-            foreach (var addition in additions)
-                errors.Remove(addition.Id);
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
+    internal void SetSelectedPreview(ulong? id) => selectedPreviewId = id;
+
+    internal void SetLookupPreview(ulong? id) => lookupPreviewId = id;
 
     internal void Check(ulong id)
     {
@@ -374,6 +422,7 @@ internal sealed class CollectionProfile
             else
             {
                 Save([..collections, previews[preview]]);
+                previewMemberCount -= previews[preview].Members.Length;
                 previews.RemoveAt(preview);
             }
             errors.Remove(id);
@@ -389,9 +438,31 @@ internal sealed class CollectionProfile
         if (LoadError != null || requests.ContainsKey(id))
             return;
         errors.Remove(id);
-        var lookup = new Lookup(follow);
-        lookup.Task = fetch == null ? WorkshopCollections.Fetch(id, progress => lookup.Progress = progress) : fetch(id);
+        var lookup = new Lookup(follow) { Progress = "Waiting for a Workshop lookup…" };
         requests.Add(id, lookup);
+        queuedRequests.Enqueue(id);
+        StartQueuedLookups();
+    }
+
+    private void StartQueuedLookups()
+    {
+        while (activeRequestIds.Count < MaxConcurrentLookups && queuedRequests.TryDequeue(out var id))
+        {
+            if (!requests.TryGetValue(id, out var lookup) || lookup.Task != null)
+                continue;
+            lookup.Progress = "Checking the Steam Workshop…";
+            try
+            {
+                lookup.Task = fetch == null
+                    ? WorkshopCollections.Fetch(id, progress => lookup.Progress = progress)
+                    : fetch(id);
+            }
+            catch (Exception exception)
+            {
+                lookup.Task = Task.FromException<WorkshopCollection>(exception);
+            }
+            activeRequestIds.Add(id);
+        }
     }
 
     private IReadOnlyList<CollectionListEntry> BuildEntries()
@@ -432,76 +503,130 @@ internal sealed class CollectionProfile
     {
         if (requests.Count == 0)
             return;
-        while (true)
-        {
-            ulong id = 0;
-            foreach (var request in requests)
+        var hasCompleted = false;
+        foreach (var id in activeRequestIds)
+            if (requests[id].Task.IsCompleted)
             {
-                if (!request.Value.Task.IsCompleted)
-                    continue;
-                id = request.Key;
+                hasCompleted = true;
                 break;
             }
-            if (id == 0)
-                return;
-            requests.Remove(id, out var completed);
-            if (completed.DiscardResult)
+        if (!hasCompleted)
+            return;
+
+        var completedResults = new List<(ulong Id, Lookup Lookup, WorkshopCollection Current, bool Tracked, bool Changed, CollectionChange Change)>(MaxConcurrentLookups);
+        for (var index = 0; index < activeRequestIds.Count; index++)
+        {
+            var id = activeRequestIds[index];
+            var lookup = requests[id];
+            if (!lookup.Task.IsCompleted)
+                continue;
+
+            activeRequestIds.RemoveAt(index--);
+            requests.Remove(id);
+            if (lookup.DiscardResult)
             {
-                _ = completed.Task.Exception;
+                _ = lookup.Task.Exception;
                 continue;
             }
+
             try
             {
-                var current = completed.Task.GetAwaiter().GetResult();
+                var current = lookup.Task.GetAwaiter().GetResult();
+                if (current == null || current.Id != id)
+                    throw new InvalidDataException("Steam returned an unexpected Workshop collection.");
                 var previous = Get(id);
-                if (previous == null)
+                var changed = previous != null && !SameSnapshot(previous, current);
+                var change = changed ? CollectionChange.Between(reviewed[id], current) : null;
+                completedResults.Add((id, lookup, current, previous != null, changed, change));
+            }
+            catch (Exception exception) when (exception is InvalidDataException or OperationCanceledException or
+                HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or
+                FormatException or IOException or UnauthorizedAccessException)
+            {
+                errors[id] = exception switch
                 {
-                    if (completed.Follow)
-                        Save([..collections, current]);
-                    else
-                    {
-                        previews.Insert(0, current);
-                        entries = null;
-                    }
-                }
-                else if (!SameSnapshot(previous, current))
-                {
-                    var change = CollectionChange.Between(reviewed[id], current);
-                    Save(collections.Select(entry => entry.Id == id ? current : entry).ToArray());
-                    if (ignoredChanges.Count != 0)
-                        ignoredChanges.RemoveWhere(delta => delta.CollectionId == id && (change == null || !change.Mods.Contains(delta.Change)));
-                    if (change == null)
-                    {
-                        changes.Remove(id);
-                        pendingAnnouncements.Remove(id);
-                    }
-                    else
-                    {
-                        changes[id] = change;
-                        pendingAnnouncements.Add(id);
-                    }
-                }
+                    InvalidDataException => exception.Message,
+                    OperationCanceledException => "The Workshop request timed out.",
+                    HttpRequestException => "Could not reach the Steam Workshop.",
+                    IOException or UnauthorizedAccessException => "Could not save the collection snapshot.",
+                    _ => "Steam returned invalid Workshop data."
+                };
             }
-            catch (InvalidDataException exception)
+        }
+
+        var changedTracked = completedResults.Where(result => result.Tracked && result.Changed).ToArray();
+        var additions = completedResults.Where(result => !result.Tracked && result.Lookup.Follow).ToArray();
+        var persisted = changedTracked.Length != 0 || additions.Length != 0;
+        var saved = !persisted;
+        if (persisted)
+        {
+            var replacements = changedTracked.ToDictionary(result => result.Id, result => result.Current);
+            var next = new WorkshopCollection[collections.Length + additions.Length];
+            for (var index = 0; index < collections.Length; index++)
+                next[index] = replacements.GetValueOrDefault(collections[index].Id, collections[index]);
+            for (var index = 0; index < additions.Length; index++)
+                next[collections.Length + index] = additions[index].Current;
+            try
             {
-                errors[id] = exception.Message;
-            }
-            catch (OperationCanceledException)
-            {
-                errors[id] = "The Workshop request timed out.";
-            }
-            catch (HttpRequestException)
-            {
-                errors[id] = "Could not reach the Steam Workshop.";
-            }
-            catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
-            {
-                errors[id] = "Steam returned invalid Workshop data.";
+                Save(next);
+                saved = true;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                errors[id] = "Could not save the collection snapshot.";
+                foreach (var result in changedTracked)
+                    errors[result.Id] = "Could not save the collection snapshot.";
+                foreach (var result in additions)
+                    errors[result.Id] = "Could not save the collection snapshot.";
             }
+        }
+
+        if (saved)
+        {
+            foreach (var result in changedTracked)
+            {
+                if (ignoredChanges.Count != 0)
+                    ignoredChanges.RemoveWhere(delta => delta.CollectionId == result.Id &&
+                        (result.Change == null || !result.Change.Mods.Contains(delta.Change)));
+                if (result.Change == null)
+                {
+                    changes.Remove(result.Id);
+                    pendingAnnouncements.Remove(result.Id);
+                }
+                else
+                {
+                    changes[result.Id] = result.Change;
+                    pendingAnnouncements.Add(result.Id);
+                }
+                errors.Remove(result.Id);
+            }
+            foreach (var result in additions)
+                errors.Remove(result.Id);
+        }
+
+        var addedPreview = false;
+        foreach (var result in completedResults.Where(result => !result.Tracked && !result.Lookup.Follow))
+        {
+            previews.Insert(0, result.Current);
+            previewMemberCount += result.Current.Members.Length;
+            TrimPreviews(result.Id);
+            errors.Remove(result.Id);
+            addedPreview = true;
+        }
+        if (addedPreview)
+            entries = null;
+        StartQueuedLookups();
+    }
+
+    private void TrimPreviews(ulong newestId)
+    {
+        while (previews.Count > MaxPreviews || previewMemberCount > MaxPreviewMemberBudget)
+        {
+            var index = previews.FindLastIndex(preview => preview.Id != selectedPreviewId &&
+                preview.Id != lookupPreviewId && preview.Id != newestId);
+            if (index < 0)
+                return;
+            previewMemberCount -= previews[index].Members.Length;
+            previews.RemoveAt(index);
         }
     }
 
@@ -548,6 +673,12 @@ internal sealed class CollectionProfile
             .Concat(nextUnfollowed.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members, Unfollowed: true))));
         collections = next;
         unfollowed = nextUnfollowed;
+        collectionsById.Clear();
+        foreach (var collection in collections)
+            collectionsById.Add(collection.Id, collection);
+        unfollowedById.Clear();
+        foreach (var collection in unfollowed)
+            unfollowedById.Add(collection.Id, collection);
         reviewed = nextReviewed;
         entries = null;
         ReviewVersion++;

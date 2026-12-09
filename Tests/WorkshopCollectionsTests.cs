@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Text.Json;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -92,6 +93,75 @@ public sealed class WorkshopCollectionsTests
         var reloaded = new CollectionProfile(directory.Path, _ => request).Get(Original.Id);
         reloaded.Title.Should().Be(Original.Title);
         reloaded.Members.Should().Equal(Original.Members);
+    }
+
+    [TestMethod]
+    public async Task LargeCollectionsFetchDetailsInHundredItemBatches()
+    {
+        using var handler = new ManyDetailsReplyHandler(205);
+        using var client = new HttpClient(handler);
+
+        var collection = await WorkshopCollections.Fetch(101, _ => { }, client);
+
+        handler.DetailBatchSizes.Should().Equal(100, 100, 6);
+        collection.Members.Should().HaveCount(205);
+        collection.Members[0].Id.Should().Be(1000UL);
+        collection.Members[^1].Id.Should().Be(1204UL);
+    }
+
+    private sealed class ManyDetailsReplyHandler(int memberCount) : HttpMessageHandler
+    {
+        internal readonly List<int> DetailBatchSizes = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var fields = (await request.Content.ReadAsStringAsync(cancellationToken)).Split('&').Select(WebUtility.UrlDecode).ToArray();
+            byte[] body;
+            if (request.RequestUri.AbsolutePath.EndsWith("GetCollectionDetails/v1/", StringComparison.Ordinal))
+            {
+                fields.Should().Contain("collectioncount=1").And.Contain("publishedfileids[0]=101");
+                var children = Enumerable.Range(0, memberCount).Select(index => new
+                {
+                    publishedfileid = (1000 + index).ToString(),
+                    sortorder = index,
+                    filetype = 0
+                });
+                body = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    response = new
+                    {
+                        collectiondetails = new[]
+                        {
+                            new { publishedfileid = "101", result = 1, children }
+                        }
+                    }
+                });
+            }
+            else
+            {
+                request.RequestUri.AbsolutePath.Should().EndWith("GetPublishedFileDetails/v1/");
+                var ids = fields.Where(field => field.StartsWith("publishedfileids[", StringComparison.Ordinal))
+                    .Select(field => ulong.Parse(field[(field.IndexOf('=') + 1)..])).ToArray();
+                fields.Should().Contain($"itemcount={ids.Length}");
+                DetailBatchSizes.Add(ids.Length);
+                body = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    response = new
+                    {
+                        publishedfiledetails = ids.Select(id => new
+                        {
+                            publishedfileid = id.ToString(),
+                            result = 1,
+                            consumer_app_id = 294100,
+                            visibility = 0,
+                            banned = 0,
+                            title = $"Item {id}"
+                        })
+                    }
+                });
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) };
+        }
     }
 
     private sealed class ProfileDirectory : IDisposable

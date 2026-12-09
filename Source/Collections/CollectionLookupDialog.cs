@@ -25,6 +25,12 @@ internal sealed class CollectionLookupDialog : Window
 
     public override Vector2 InitialSize => new(Math.Min(480, UI.screenWidth - 24), 178);
 
+    public override void PostClose()
+    {
+        profile.SetLookupPreview(null);
+        base.PostClose();
+    }
+
     public override void DoWindowContents(Rect rect)
     {
         var oldFont = Text.Font;
@@ -37,6 +43,7 @@ internal sealed class CollectionLookupDialog : Window
         {
             input = nextInput;
             checkingId = 0;
+            profile.SetLookupPreview(null);
             attemptedInput = null;
             message = null;
             autoCheckAt = Environment.TickCount64 + 450;
@@ -77,7 +84,10 @@ internal sealed class CollectionLookupDialog : Window
         checkingId = 0;
         message = profile.Error(id);
         if (message != null)
+        {
+            profile.SetLookupPreview(null);
             return false;
+        }
 
         ShowResult(id);
         return true;
@@ -98,6 +108,7 @@ internal sealed class CollectionLookupDialog : Window
         else
         {
             checkingId = id;
+            profile.SetLookupPreview(id);
             profile.Check(id);
         }
     }

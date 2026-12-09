@@ -23,8 +23,12 @@ internal sealed class AddonsPage(Page_ModsConfig page)
     private static readonly Func<Page_ModsConfig, (List<ModMetaData> Active, List<ModMetaData> Inactive)> NativeLists =
         AccessTools.DeclaredMethod(typeof(Page_ModsConfig), "ModListsInOrder", Type.EmptyTypes)
             .CreateDelegate<Func<Page_ModsConfig, (List<ModMetaData>, List<ModMetaData>)>>();
+    private static readonly AccessTools.FieldRef<Page_ModsConfig, string> NativeSearch = Field<string>("filter");
+    private static readonly Func<ModMetaData, ulong> PublishedFileId = CollectionsIntegration.PublishedFileId;
     private readonly AddonsListFilter activeFilter = new();
     private readonly AddonsListFilter inactiveFilter = new();
+    private readonly AddonsListProjectionCache<ModMetaData> activeProjection = new();
+    private readonly AddonsListProjectionCache<ModMetaData> inactiveProjection = new();
     private readonly List<ModMetaData> visibleActive = new();
     private readonly List<ModMetaData> visibleInactive = new();
     private List<ModMetaData> nativeActive;
@@ -121,8 +125,15 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             return lists;
         }
 
-        Fill(view.activeFilter, view.visibleActive, lists.Active);
-        Fill(view.inactiveFilter, view.visibleInactive, lists.Inactive);
+        var activeOrder = (IReadOnlyList<ModMetaData>)ModsConfig.ActiveModsInLoadOrder;
+        var installedVersion = CollectionsIntegration.InstalledVersion;
+        var search = NativeSearch(page);
+        if (view.activeFilter.Id != null)
+            view.activeProjection.Update(view.activeFilter, lists.Active, activeOrder, view.visibleActive,
+                installedVersion, search, PublishedFileId);
+        if (view.InactiveFiltered)
+            view.inactiveProjection.Update(view.inactiveFilter, lists.Inactive, activeOrder, view.visibleInactive,
+                installedVersion, search, PublishedFileId);
         var selection = SelectedMods(page);
         for (var index = selection.Count - 1; index >= 0; index--)
         {
@@ -134,16 +145,6 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         view.ProjectSelection();
         view.projecting = true;
         return (view.VisibleList(active: true), view.VisibleList(active: false));
-    }
-
-    private static void Fill(AddonsListFilter filter, List<ModMetaData> visible, List<ModMetaData> source)
-    {
-        visible.Clear();
-        if (filter.Id == null)
-            return;
-        foreach (var mod in source)
-            if (filter.Includes(CollectionsIntegration.PublishedFileId(mod)))
-                visible.Add(mod);
     }
 
     private (ModMetaData Primary, int Index, int Group) CurrentSelection() =>
@@ -304,6 +305,8 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             view.drawing = false;
             if (view.projecting)
                 view.RestoreSelection();
+            view.nativeActive = null;
+            view.nativeInactive = null;
         }
     }
 

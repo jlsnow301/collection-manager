@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -11,10 +12,11 @@ internal sealed class CollectionsPage : Page
     private readonly CollectionProfile profile = CollectionsIntegration.Profile;
     private readonly CollectionPane pane;
     private readonly Page_ModsConfig modsPage;
-    private readonly CollectionAuthorCatalog authors = new();
-    private bool modsPageDrewShadow;
+    private readonly Dictionary<ulong, CollectionListEntry> entriesById = new();
+    private IReadOnlyList<CollectionListEntry> cachedEntries;
     private ulong selected;
     private Vector2 collectionsScroll;
+    private bool modsPageDrewShadow;
 
     internal CollectionsPage(Page_ModsConfig modsPage)
     {
@@ -32,12 +34,14 @@ internal sealed class CollectionsPage : Page
     public override void PostOpen()
     {
         base.PostOpen();
+        profile.SetSelectedPreview(selected == 0 ? null : selected);
         modsPageDrewShadow = modsPage.drawShadow;
         modsPage.drawShadow = false;
     }
 
     public override void PostClose()
     {
+        profile.SetSelectedPreview(null);
         modsPage.drawShadow = modsPageDrewShadow;
         base.PostClose();
     }
@@ -161,17 +165,20 @@ internal sealed class CollectionsPage : Page
     private CollectionListEntry SelectedEntry()
     {
         var entries = profile.Entries;
-        if (selected != 0)
+        if (!ReferenceEquals(entries, cachedEntries))
+        {
+            cachedEntries = entries;
+            entriesById.Clear();
             foreach (var entry in entries)
-                if (entry.Id == selected)
-                    return entry;
+                entriesById.Add(entry.Id, entry);
+        }
+
+        if (selected != 0 && entriesById.TryGetValue(selected, out var item))
+            return item;
 
         var preferred = profile.All.Count == 0 ? (entries.Count == 0 ? 0 : entries[0].Id) : profile.All[0].Id;
         Select(preferred);
-        foreach (var entry in entries)
-            if (entry.Id == preferred)
-                return entry;
-        return default;
+        return entriesById.GetValueOrDefault(preferred);
     }
 
     private void Select(ulong id)
@@ -179,20 +186,12 @@ internal sealed class CollectionsPage : Page
         if (selected == id)
             return;
         selected = id;
+        profile.SetSelectedPreview(id == 0 ? null : id);
         pane.ResetSelection();
     }
 
     private void DrawLibrary(Rect rect)
     {
-        if (authors.HasRecommendations)
-        {
-            var button = new Rect(rect.x, rect.y, rect.width, 30);
-            if (Widgets.ButtonText(button, "Recommendations"))
-                authors.OpenRecommendations(profile, SelectLookupResult);
-            rect.yMin += 36;
-            if (rect.height <= 0)
-                return;
-        }
         var entries = profile.Entries;
         if (entries.Count == 0)
         {
@@ -318,15 +317,6 @@ internal sealed class CollectionsPage : Page
         y += 37;
         if (status != null)
             y = DrawDetailLine(rect, y, !checking && following ? $"{status} Showing the saved list." : status);
-        if (authors.HasInfo(item.Id))
-        {
-            var info = new Rect(rect.x, y, Math.Min(168, rect.width), 28);
-            if (Mouse.IsOver(info))
-                TooltipHandler.TipRegion(info, authors.InfoTooltip(item.Id));
-            if (Widgets.ButtonText(info, "Author info"))
-                authors.OpenInfo(item.Id);
-            y += 36;
-        }
         Widgets.DrawLineHorizontal(rect.x, y, rect.width);
         y += 6;
         if (collection != null && y < rect.yMax && pane.Draw(new Rect(rect.x, y, rect.width, rect.yMax - y)) is > 0 and var nestedId)
