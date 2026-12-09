@@ -4,6 +4,8 @@ Follow Steam Workshop collections from the Mods screen. Following a collection k
 
 Enable and disable mods from **Addons**. **Collections** manages what you follow and subscribe to without changing your active load order.
 
+When you subscribe to a collection’s mods, **Collections** shows how many requests are queued. The queue pauses while Steam is offline and resumes when it reconnects. A queued request is not a download; check each mod’s row for its status.
+
 Hover a suggested collection to see whether it came from a collection you follow or from a mod referral. Mod referrals and **Author info** show the providing mod’s package ID and name. Attribution identifies the source; it is not an endorsement.
 
 When a followed collection changes, a **!** appears next to **Mods** on the title screen. Click it to open **Collection Changes**. In **Options → Mod settings → Collections**, you can switch to a top-left notice or turn notifications off. You can still review changes from the Mods screen.

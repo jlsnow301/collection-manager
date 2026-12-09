@@ -24,6 +24,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
     private long refreshAt;
     private long ignoreVersion = -1;
     private long subscriptionVersion = -1;
+    private bool dispatchingSubscriptions;
     private bool canReadSteamState;
     private bool steamOnline;
     private bool filterDirty = true;
@@ -250,15 +251,14 @@ internal sealed class CollectionPane(CollectionProfile profile)
 
         var button = rect.height > 28 ? new Rect(rect.x, rect.y + 30, rect.width, 26)
             : new Rect(rect.x + 132, rect.y, rect.width - 132, 26);
-        var label = !steamOnline ? "Steam offline" : subscriptions.SelectedCount == 0 ? "Subscribe"
+        var queued = CollectionsIntegration.QueuedSubscriptionCount;
+        var label = queued != 0 ? steamOnline ? $"Queued: {queued}" : $"Paused: {queued} queued"
+            : !steamOnline ? "Steam offline" : subscriptions.SelectedCount == 0 ? "Subscribe"
             : subscriptions.SelectedCount == subscriptions.EligibleCount ? "Subscribe to all" : $"Subscribe to {subscriptions.SelectedCount}";
-        if (CollectionWidgets.ActionButton(button, label, steamOnline && subscriptions.SelectedCount > 0))
-        {
-            foreach (var id in subscriptions.SelectedIds())
-                CollectionsIntegration.SetSubscription(id, subscribe: true, profile);
-            InvalidateModStates();
-        }
-        TooltipHandler.TipRegion(button, subscriptions.SelectedCount == 0 && steamOnline ? "Select at least one mod to subscribe."
+        if (CollectionWidgets.ActionButton(button, label, queued == 0 && steamOnline && subscriptions.SelectedCount > 0))
+            CollectionsIntegration.QueueSubscriptions(subscriptions.SelectedIds());
+        TooltipHandler.TipRegion(button, queued != 0 ? "Subscriptions are sent to Steam gradually and resume when Steam reconnects."
+            : subscriptions.SelectedCount == 0 && steamOnline ? "Select at least one mod to subscribe."
             : "Subscribe to selected mods, including mods hidden by search or filters. This does not enable them.");
     }
 
@@ -278,9 +278,12 @@ internal sealed class CollectionPane(CollectionProfile profile)
         var canRead = CollectionsIntegration.CanReadSteamState;
         var online = CollectionsIntegration.SteamOnline;
         var now = Environment.TickCount64;
+        var dispatching = CollectionsIntegration.QueuedSubscriptionCount != 0;
         if (online == steamOnline && canRead == canReadSteamState && ignoreVersion == profile.IgnoreVersion &&
-            subscriptionVersion == CollectionsIntegration.SubscriptionVersion && now < refreshAt)
+            dispatching == dispatchingSubscriptions && (dispatching || subscriptionVersion == CollectionsIntegration.SubscriptionVersion) &&
+            now < refreshAt)
             return;
+        dispatchingSubscriptions = dispatching;
         steamOnline = online;
         canReadSteamState = canRead;
         ignoreVersion = profile.IgnoreVersion;

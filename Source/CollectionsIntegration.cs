@@ -19,6 +19,9 @@ internal static class CollectionsIntegration
     private static bool refreshingInstalledMods;
     private static readonly Dictionary<ulong, (bool Subscribe, IDisposable Callback)> subscriptionRequests = new();
     private static readonly Dictionary<ulong, string> subscriptionErrors = new();
+    private static readonly Queue<ulong> subscriptionQueue = new();
+    private static readonly HashSet<ulong> queuedSubscriptions = new();
+    private static long nextSubscriptionAt = Environment.TickCount64;
     private static CollectionProfile profile;
 
     static CollectionsIntegration()
@@ -34,6 +37,7 @@ internal static class CollectionsIntegration
     internal static bool CanReadSteamState => SteamManager.Initialized;
     internal static bool SteamOnline => CanReadSteamState && SteamUser.BLoggedOn();
     internal static long SubscriptionVersion { get; private set; }
+    internal static int QueuedSubscriptionCount => subscriptionQueue.Count;
     internal static bool IsSubscribed(ulong id) => CanReadSteamState && IsSubscribed(ItemState(id));
 
     internal static void ViewInSteam(ulong id) => SteamUtility.OpenWorkshopPage(new PublishedFileId_t(id));
@@ -56,7 +60,7 @@ internal static class CollectionsIntegration
 
     internal static string PendingSubscription(ulong id) => subscriptionRequests.TryGetValue(id, out var request)
         ? request.Subscribe ? "Subscribing…" : "Unsubscribing…"
-        : null;
+        : queuedSubscriptions.Contains(id) ? "Queued for subscription…" : null;
 
     internal static string SubscriptionStatus(ulong id, bool online, ModMetaData installed)
     {
@@ -70,6 +74,34 @@ internal static class CollectionsIntegration
         if ((state & EItemState.k_EItemStateDownloading) != 0) return "Downloading…";
         if ((state & EItemState.k_EItemStateDownloadPending) != 0) return "Download pending";
         return "Subscribed · not installed";
+    }
+
+    internal static void QueueSubscriptions(IEnumerable<ulong> ids)
+    {
+        if (subscriptionQueue.Count != 0)
+            return;
+        foreach (var id in ids)
+            if (queuedSubscriptions.Add(id))
+                subscriptionQueue.Enqueue(id);
+        if (subscriptionQueue.Count != 0)
+            SubscriptionVersion++;
+    }
+
+    private static void DispatchQueuedSubscription(CollectionProfile current)
+    {
+        if (subscriptionQueue.Count == 0)
+            return;
+        var now = Environment.TickCount64;
+        if (now < nextSubscriptionAt)
+            return;
+        nextSubscriptionAt = now + 100;
+        if (!SteamOnline)
+            return;
+
+        var id = subscriptionQueue.Dequeue();
+        queuedSubscriptions.Remove(id);
+        if (!SetSubscription(id, subscribe: true, current))
+            SubscriptionVersion++;
     }
 
     internal static bool SetSubscription(ulong id, bool subscribe, CollectionProfile current = null)
@@ -153,6 +185,7 @@ internal static class CollectionsIntegration
         {
             var current = Profile;
             current.Update();
+            DispatchQueuedSubscription(current);
             if (current.TakeAnnouncements() != 0)
                 TitleScreenNotifications.QueueChangeNotification();
         }
