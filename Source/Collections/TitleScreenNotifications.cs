@@ -22,6 +22,7 @@ internal static class TitleScreenNotifications
             var drawListing = AccessTools.Method(typeof(OptionListingUtility), nameof(OptionListingUtility.DrawOptionListing));
             var drawMainOptions = AccessTools.DeclaredMethod(typeof(TitleScreenNotifications), nameof(DrawMainOptions));
             var replaced = false;
+
             foreach (var instruction in instructions)
             {
                 if (!replaced && instruction.Calls(drawListing))
@@ -29,6 +30,7 @@ internal static class TitleScreenNotifications
                     instruction.operand = drawMainOptions;
                     replaced = true;
                 }
+
                 yield return instruction;
             }
         }
@@ -41,6 +43,7 @@ internal static class TitleScreenNotifications
             && CollectionsIntegration.Profile is { } profile && profile.Changes.Count != 0)
         {
             string modsLabel = "Mods".Translate();
+
             for (var i = 0; i < options.Count; i++)
             {
                 if (options[i].label != modsLabel)
@@ -49,6 +52,7 @@ internal static class TitleScreenNotifications
                 break;
             }
         }
+
         return OptionListingUtility.DrawOptionListing(rect, options);
     }
 
@@ -66,6 +70,7 @@ internal static class TitleScreenNotifications
         if (profile.Changes.Count == 0 || CollectionsMod.NotificationMode != CollectionNotificationMode.TitleScreenLog)
         {
             pending = false;
+
             return;
         }
 
@@ -81,6 +86,7 @@ internal static class TitleScreenNotifications
             if (window is not ImmediateWindow || window.absorbInputAroundWindow)
                 return false;
         }
+
         return true;
     }
 
@@ -96,6 +102,7 @@ internal static class TitleScreenNotifications
             if (Widgets.ButtonText(button, "!", drawBackground: true, doMouseoverSound: true, textColor: Color.yellow))
                 CollectionsIntegration.OpenChanges(profile);
             changesButtonHovered = Event.current.type == EventType.Repaint && button.Contains(Event.current.mousePosition);
+
             return height;
         }
     }
@@ -131,6 +138,7 @@ internal static class TitleScreenNotifications
             pending = false;
             CollectionsIntegration.OpenChanges(profile);
         }
+
         if (Widgets.ButtonText(new Rect(panel.x + 100, panel.y + 34, 84, 26), "Dismiss"))
             pending = false;
         Text.Font = oldFont;

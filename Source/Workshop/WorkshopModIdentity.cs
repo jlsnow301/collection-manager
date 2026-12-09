@@ -17,6 +17,7 @@ internal sealed class WorkshopModIdentity
     {
         var idsByDirectory = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
         var ambiguousDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var item in workshopItems)
         {
             var id = (ulong)item.PublishedFileId;
@@ -39,6 +40,7 @@ internal sealed class WorkshopModIdentity
 
         var currentModIds = new Dictionary<ModMetaData, ulong>(ReferenceEqualityComparer.Instance);
         installed.Clear();
+
         foreach (var mod in mods)
         {
             var id = mod.Source == ContentSource.SteamWorkshop
@@ -57,6 +59,7 @@ internal sealed class WorkshopModIdentity
             return 0;
         if (modIds.TryGetValue(mod, out var id))
             return id;
+
         return mod.Source == ContentSource.SteamWorkshop ? 0 : (ulong)mod.GetPublishedFileId();
     }
 

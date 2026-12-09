@@ -61,6 +61,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             new("All", () => view.Choose(active, null)),
             new("Mine", () => view.Choose(active, 0))
         };
+
         foreach (var collection in view.followed)
             options.Add(new(collection.Title, () => view.Choose(active, collection.Id)));
         Find.WindowStack.Add(new FloatMenu(options));
@@ -105,6 +106,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             view.RefreshFilter(active: true);
             view.RefreshFilter(active: false);
         }
+
         view.nativeActive = lists.Active;
         view.nativeInactive = lists.Inactive;
         view.drawing = true;
@@ -122,6 +124,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
                 view.SetSelection(index, active);
                 view.hadProjection = false;
             }
+
             return lists;
         }
 
@@ -135,6 +138,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             view.inactiveProjection.Update(view.inactiveFilter, lists.Inactive, activeOrder, view.visibleInactive,
                 installedVersion, search, PublishedFileId);
         var selection = SelectedMods(page);
+
         for (var index = selection.Count - 1; index >= 0; index--)
         {
             var mod = selection[index];
@@ -144,6 +148,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         }
         view.ProjectSelection();
         view.projecting = true;
+
         return (view.VisibleList(active: true), view.VisibleList(active: false));
     }
 
@@ -173,6 +178,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             if ((uint)selection.Index < (uint)native.Count && SelectedMods(page).Contains(native[selection.Index]))
                 index = visible.IndexOf(native[selection.Index]);
         }
+
         if (index < 0)
             index = visible.IndexOf(selection.Primary);
         SetSelection(index, active);
@@ -211,6 +217,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             anchor = (selectedAnchor, active);
             SetSelection(NativeList(active).IndexOf(selectedAnchor), active);
         }
+
         restoredSelection = CurrentSelection();
     }
 
@@ -229,6 +236,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
     {
         if (!Views.TryGetValue(page, out var view))
             return default;
+
         return (view.VisibleList(active), active ? view.nativeActive : view.nativeInactive);
     }
 
@@ -249,6 +257,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
                 SelectionGroup(page) = group;
             }
         }
+
         return clicked;
     }
 
@@ -267,6 +276,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             var activeReads = 0;
             var headers = 0;
             string captionKey = null;
+
             foreach (var instruction in instructions)
             {
                 if (instruction.opcode == OpCodes.Ldstr)
@@ -280,6 +290,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
                     headers++;
                     continue;
                 }
+
                 yield return instruction;
                 if (instruction.Calls(lists))
                 {
@@ -319,6 +330,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             var inactiveGroup = AccessTools.DeclaredField(typeof(Page_ModsConfig), "inactiveGroupId");
             var readInactiveGroup = false;
             var downloads = 0;
+
             foreach (var instruction in instructions)
             {
                 yield return instruction;
@@ -328,6 +340,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
                     yield return Call(nameof(ShowDownloads));
                     downloads++;
                 }
+
                 readInactiveGroup = instruction.LoadsField(inactiveGroup);
             }
             if (downloads != 1)
@@ -342,6 +355,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         {
             var button = AccessTools.DeclaredMethod(typeof(Widgets), nameof(Widgets.ButtonInvisible), [typeof(Rect), typeof(bool)]);
             var buttons = 0;
+
             foreach (var instruction in instructions)
             {
                 yield return instruction;

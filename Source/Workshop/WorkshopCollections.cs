@@ -41,6 +41,7 @@ internal static class WorkshopCollections
             return false;
 
         var found = false;
+
         foreach (var entry in url.Query.TrimStart('?').Split('&'))
         {
             var separator = entry.IndexOf('=');
@@ -50,6 +51,7 @@ internal static class WorkshopCollections
                 return false;
             found = true;
         }
+
         return found;
     }
 
@@ -80,10 +82,12 @@ internal static class WorkshopCollections
         var timeoutSeconds = Math.Min(MaxDetailTimeoutSeconds, DetailBatchTimeoutSeconds * batchCount);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
         var details = new Dictionary<ulong, (string Title, bool Available)>();
+
         foreach (var batch in ordered.Select(child => child.Id).Prepend(id).Chunk(DetailBatchSize))
         {
             reportProgress($"Loading Workshop details ({details.Count} / {ordered.Length + 1})…");
             using var response = await Post(client, "GetPublishedFileDetails", "itemcount", batch, timeout.Token).ConfigureAwait(false);
+
             foreach (var row in Rows(response, "publishedfiledetails").EnumerateArray())
             {
                 var returnedId = ReadId(row);
@@ -101,12 +105,14 @@ internal static class WorkshopCollections
             throw new InvalidDataException("This is not a public RimWorld Workshop collection.");
 
         var members = new WorkshopMember[ordered.Length];
+
         for (var i = 0; i < members.Length; i++)
         {
             var child = ordered[i];
             var detail = details[child.Id];
             members[i] = new WorkshopMember(child.Id, detail.Title, child.IsCollection, detail.Available);
         }
+
         return new WorkshopCollection(id, details[id].Title, members);
     }
 
@@ -118,6 +124,7 @@ internal static class WorkshopCollections
         using var response = await client.PostAsync($"{Api}{method}/v1/", form, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await using var body = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+
         return await JsonDocument.ParseAsync(body, cancellationToken: token).ConfigureAwait(false);
     }
 

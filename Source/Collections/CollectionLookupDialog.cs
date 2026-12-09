@@ -52,6 +52,7 @@ internal sealed class CollectionLookupDialog : Window
         if (UpdateLookup())
         {
             Text.Font = oldFont;
+
             return;
         }
 
@@ -86,10 +87,12 @@ internal sealed class CollectionLookupDialog : Window
         if (message != null)
         {
             profile.SetLookupPreview(null);
+
             return false;
         }
 
         ShowResult(id);
+
         return true;
     }
 

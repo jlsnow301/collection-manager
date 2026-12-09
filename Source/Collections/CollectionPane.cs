@@ -37,6 +37,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
         get
         {
             RefreshModStates();
+
             return summary;
         }
     }
@@ -93,6 +94,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
             Widgets.Label(new Rect(rect.x, y, rect.width, height), error);
             y += height + 5;
         }
+
         var controlsHeight = allowSubscription ? rect.width < 300 ? 58 : 28 : 0;
         var listHeight = rect.yMax - y - controlsHeight - 5;
         if (listHeight <= 0)
@@ -104,9 +106,11 @@ internal sealed class CollectionPane(CollectionProfile profile)
                 static id => CollectionsIntegration.Installed(id) != null, isIgnored, query);
             filterDirty = false;
         }
+
         var nestedId = DrawMembers(new Rect(rect.x, y, rect.width, listHeight), allowSubscription);
         if (allowSubscription && nestedId == 0)
             DrawSubscriptionControls(new Rect(rect.x, rect.yMax - controlsHeight, rect.width, controlsHeight));
+
         return nestedId;
     }
 
@@ -122,6 +126,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
                 _ => "This collection is empty."
             };
             Widgets.Label(rect, empty);
+
             return 0;
         }
 
@@ -138,6 +143,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
             Widgets.Label(new Rect(0, 0, rowWidth, HeadingHeight), "Nested collections");
             var first = FirstVisible(HeadingHeight);
             var last = LastVisible(HeadingHeight, scrollBottom, nestedCollections.Count);
+
             for (var index = first; index < last; index++)
             {
                 var member = nestedCollections[index];
@@ -152,10 +158,13 @@ internal sealed class CollectionPane(CollectionProfile profile)
             var rowTop = modsTop + HeadingHeight;
             var first = FirstVisible(rowTop);
             var last = LastVisible(rowTop, scrollBottom, filteredMods.Count);
+
             for (var index = first; index < last; index++)
                 DrawMod(filteredMods[index], rowWidth, rowTop + index * RowHeight, index, allowSubscription);
         }
+
         Widgets.EndScrollView();
+
         return nestedId;
     }
 
@@ -186,6 +195,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
             return Widgets.ButtonText(button, "View");
         if (member.Available && Widgets.ButtonText(button, "Follow", active: !checking))
             profile.Follow(member.Id);
+
         return false;
     }
 
@@ -210,12 +220,14 @@ internal sealed class CollectionPane(CollectionProfile profile)
                 RefreshModStates();
             }
         }
+
         if (allowSubscription && subscriptions.IsEligible(member.Id))
         {
             var selected = subscriptions.IsSelected(member.Id);
             Widgets.Checkbox(0, y + 7, ref selected, size: 18);
             subscriptions.SetSelected(member.Id, selected);
         }
+
         var title = new Rect(23, y, actionX - 27, 23);
         Widgets.Label(title, member.Title.Truncate(title.width));
         CollectionWidgets.DrawStatus(new Rect(title.x, y + 21, title.width, 21), status,
@@ -289,6 +301,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
         subscriptions.ClearEligibility();
         var total = 0;
         var subscribed = 0;
+
         foreach (var member in collection.Members)
         {
             if (member.IsCollection)

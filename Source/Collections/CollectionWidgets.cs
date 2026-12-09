@@ -29,6 +29,7 @@ internal static class CollectionWidgets
         GUI.color = previousColor * new Color(0.55f, 0.55f, 0.55f);
         Widgets.ButtonText(rect, label, doMouseoverSound: false, active: false);
         GUI.color = previousColor;
+
         return false;
     }
 }

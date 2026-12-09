@@ -54,8 +54,10 @@ internal sealed class CollectionsPage : Page
         if (!IsOpen)
         {
             Text.Font = oldFont;
+
             return;
         }
+
         rect.height = GetMainRect(rect).yMax;
 
         var item = profile.LoadError == null ? SelectedEntry() : default;
@@ -67,6 +69,7 @@ internal sealed class CollectionsPage : Page
         {
             DrawDetailLine(rect, top, error);
             Text.Font = oldFont;
+
             return;
         }
 
@@ -80,6 +83,7 @@ internal sealed class CollectionsPage : Page
             var detailsX = libraryWidth + gap;
             DrawDetails(new Rect(detailsX, top, rect.width - detailsX, height), SelectedEntry());
         }
+
         Text.Font = oldFont;
     }
 
@@ -122,6 +126,7 @@ internal sealed class CollectionsPage : Page
                         pane.ShowInvalid();
                     TooltipHandler.TipRegion(invalid, "Show unavailable Workshop items.");
                 }
+
                 if (showIgnored)
                 {
                     var ignored = new Rect(both ? rowWidth + gap : 0, rowY, rowWidth, 30);
@@ -129,8 +134,10 @@ internal sealed class CollectionsPage : Page
                         CollectionChangesDialog.OpenIgnored(profile);
                     TooltipHandler.TipRegion(ignored, $"Manage {ignoredCount} always-ignored mods.");
                 }
+
                 return 66;
             }
+
             return 30;
         }
 
@@ -143,6 +150,7 @@ internal sealed class CollectionsPage : Page
             TooltipHandler.TipRegion(invalid, "Show unavailable Workshop items.");
             x += invalidWidth + gap;
         }
+
         var reviewButton = new Rect(x, 0, reviewWidth, 30);
         if (Widgets.ButtonText(reviewButton, reviewLabel, active: reviewCount != 0))
             CollectionsIntegration.OpenChanges(profile, profile.Change(selected) != null ? selected : 0);
@@ -156,9 +164,11 @@ internal sealed class CollectionsPage : Page
             TooltipHandler.TipRegion(ignored, $"Manage {ignoredCount} always-ignored mods.");
             x += ignoredWidth + gap;
         }
+
         var addButton = new Rect(width - addWidth, 0, addWidth, 30);
         if (Widgets.ButtonText(addButton, "+ Add collection"))
             Find.WindowStack.Add(new CollectionLookupDialog(profile, SelectLookupResult));
+
         return 30;
     }
 
@@ -169,6 +179,7 @@ internal sealed class CollectionsPage : Page
         {
             cachedEntries = entries;
             entriesById.Clear();
+
             foreach (var entry in entries)
                 entriesById.Add(entry.Id, entry);
         }
@@ -178,6 +189,7 @@ internal sealed class CollectionsPage : Page
 
         var preferred = profile.All.Count == 0 ? (entries.Count == 0 ? 0 : entries[0].Id) : profile.All[0].Id;
         Select(preferred);
+
         return entriesById.GetValueOrDefault(preferred);
     }
 
@@ -196,6 +208,7 @@ internal sealed class CollectionsPage : Page
         if (entries.Count == 0)
         {
             Widgets.Label(new Rect(rect.x, rect.y, rect.width, 44), "No collections yet.");
+
             return;
         }
 
@@ -208,6 +221,7 @@ internal sealed class CollectionsPage : Page
         Widgets.BeginScrollView(rect, ref collectionsScroll, new Rect(0, 0, rowWidth, contentHeight));
         var first = (int)(collectionsScroll.y / rowHeight);
         var last = Math.Min(rowCount, (int)MathF.Ceiling((collectionsScroll.y + rect.height) / rowHeight));
+
         for (var index = first; index < last; index++)
         {
             var row = new Rect(0, index * rowHeight, rowWidth, rowHeight - 2);
@@ -216,6 +230,7 @@ internal sealed class CollectionsPage : Page
                 Widgets.Label(new Rect(7, row.y + 4, rowWidth - 14, 24), "Unfollowed");
                 continue;
             }
+
             var item = entries[index > unfollowedStart ? index - 1 : index];
             if (selected == item.Id)
                 Widgets.DrawHighlightSelected(row);
@@ -267,6 +282,7 @@ internal sealed class CollectionsPage : Page
         if (item.Id == 0)
         {
             Widgets.Label(rect, "Add a collection or select one to see its details.");
+
             return;
         }
 
@@ -288,6 +304,7 @@ internal sealed class CollectionsPage : Page
             profile.Check(item.Id);
             status = profile.Progress(item.Id);
         }
+
         var following = item.Followed != null;
         var summaryPrefix = following ? "Following · " : item.Unfollowed ? "Unfollowed · " : "";
         var retry = collection == null && !checking;
@@ -327,6 +344,7 @@ internal sealed class CollectionsPage : Page
     {
         var height = Text.CalcHeight(text, rect.width);
         Widgets.Label(new Rect(rect.x, y, rect.width, height), text);
+
         return y + height + 6;
     }
 

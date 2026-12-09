@@ -80,12 +80,14 @@ internal static class CollectionsIntegration
         if ((state & EItemState.k_EItemStateInstalled) != 0) return "Not loaded";
         if ((state & EItemState.k_EItemStateDownloading) != 0) return "Downloading…";
         if ((state & EItemState.k_EItemStateDownloadPending) != 0) return "Download pending";
+
         return "Subscribed · not installed";
     }
 
     internal static void QueueSubscriptions(IEnumerable<ulong> ids)
     {
         var current = Profile;
+
         foreach (var id in ids)
             QueueSubscription(id, subscribe: true, current);
     }
@@ -97,6 +99,7 @@ internal static class CollectionsIntegration
         queuedSubscriptionActions.Add(id, subscribe);
         subscriptionQueue.Enqueue(new(id, subscribe, current ?? Profile, started));
         SubscriptionVersion++;
+
         return true;
     }
 
@@ -105,6 +108,7 @@ internal static class CollectionsIntegration
         if (subscriptionQueue.Count == 0)
         {
             subscriptionInterruptionLogged = false;
+
             return;
         }
 
@@ -139,6 +143,7 @@ internal static class CollectionsIntegration
                     LogSubscriptionInterruption(request.Id, "Steam went offline while sending the request");
                     break;
                 }
+
                 subscriptionErrors[request.Id] = $"Steam could not start the {(request.Subscribe ? "subscription" : "unsubscription")}.";
                 RemoveQueuedSubscription(request.Id);
                 SubscriptionVersion++;

@@ -11,6 +11,7 @@ internal static class WorkshopMenuOptions
         if (id == 0 || Event.current is not { type: EventType.MouseUp, button: 1 } || !Mouse.IsOver(row))
             return false;
         Event.current.Use();
+
         return true;
     }
 

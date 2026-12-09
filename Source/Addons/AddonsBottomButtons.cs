@@ -45,6 +45,7 @@ internal static class AddonsBottomButtons
     {
         var targets = new List<(ModMetaData Mod, ulong Id, string Name)>();
         var ids = new HashSet<ulong>();
+
         foreach (var mod in eligible)
         {
             if (!mod.OnSteamWorkshop)
@@ -56,6 +57,7 @@ internal static class AddonsBottomButtons
         if (targets.Count == 0)
         {
             Find.WindowStack.Add(new Dialog_MessageBox("No Workshop mods match this option."));
+
             return;
         }
 
@@ -83,6 +85,7 @@ internal static class AddonsBottomButtons
             var native = AccessTools.DeclaredMethod(typeof(Page_ModsConfig), "UnsubscribeMods", [typeof(IEnumerable<ModMetaData>)]);
             var replacement = AccessTools.DeclaredMethod(typeof(AddonsBottomButtons), nameof(ConfirmUnsubscribe));
             var confirmations = 0;
+
             foreach (var instruction in instructions)
             {
                 if (instruction.Calls(native))
@@ -90,6 +93,7 @@ internal static class AddonsBottomButtons
                     instruction.operand = replacement;
                     confirmations++;
                 }
+
                 yield return instruction;
             }
             if (confirmations != 1)
@@ -110,6 +114,7 @@ internal static class AddonsBottomButtons
         var groups = 0;
         var listReads = 0;
         var scopeCopies = 0;
+
         foreach (var instruction in instructions)
         {
             if (instruction.Calls(nativeLists))
@@ -117,6 +122,7 @@ internal static class AddonsBottomButtons
                 instruction.operand = renderedLists;
                 listReads++;
             }
+
             if (instruction.opcode == OpCodes.Ldftn && Equals(instruction.operand, IncompatibleOption))
             {
                 yield return new CodeInstruction(OpCodes.Dup).MoveLabelsFrom(instruction).MoveBlocksFrom(instruction);
@@ -126,6 +132,7 @@ internal static class AddonsBottomButtons
                 yield return new CodeInstruction(OpCodes.Stfld, scope);
                 scopeCopies++;
             }
+
             if (instruction.Calls(endGroup))
             {
                 yield return new CodeInstruction(OpCodes.Ldloc, row).MoveLabelsFrom(instruction).MoveBlocksFrom(instruction);
@@ -133,6 +140,7 @@ internal static class AddonsBottomButtons
                 yield return new CodeInstruction(OpCodes.Call, AccessTools.DeclaredMethod(typeof(AddonsBottomButtons), nameof(DrawCollections)));
                 groups++;
             }
+
             yield return instruction;
             if (instruction.opcode == OpCodes.Newobj && Equals(instruction.operand, constructor))
             {

@@ -76,6 +76,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             Widgets.Label(new Rect(0, top, rect.width, height), error);
             top += height + 5;
         }
+
         var leftWidth = Math.Min(230, rect.width * 0.30f);
         var bodyHeight = Math.Max(0, rect.height - top - 78);
         Widgets.DrawLineVertical(leftWidth + 8, top, bodyHeight);
@@ -88,6 +89,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             RefreshRows();
             RefreshEligibility(online);
         }
+
         DrawFooter(rect);
         Text.Font = oldFont;
     }
@@ -103,6 +105,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             : profile.Change(selected) is { } selectedChange ? [selectedChange.After] : [];
         collections.Clear();
         collections.Add((0, $"All updated ({profile.Changes.Count})", null, null, 0, 0));
+
         foreach (var (id, updated) in profile.Changes)
         {
             var (addedSquares, removedSquares) = DiffSquares(updated.Added, updated.Removed);
@@ -112,15 +115,18 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         if (managingIgnored)
         {
             BuildIgnoredRows();
+
             return;
         }
 
         var groups = profile.ReviewMods(selected).ToLookup(mod => mod.Deltas[0].CollectionId);
+
         foreach (var (id, change) in profile.Changes)
         {
             if (selected != 0 && id != selected)
                 continue;
             rows.Add((change.Details.Length == 0 ? change.After.Title : $"{change.After.Title} · {change.Details}", null, 0));
+
             foreach (var mod in groups[id])
                 rows.Add((null, mod, 0));
             if (selected != 0 && !groups.Contains(id) && change.Mods.Count != 0)
@@ -146,10 +152,12 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
                     name = profile.Change(collectionId)?.After.Title;
                     sourceNames.Add(collectionId, string.IsNullOrWhiteSpace(name) ? "Unknown collection" : name);
                 }
+
                 return sourceNames[collectionId];
             }
 
             var groups = new Dictionary<ulong, List<ReviewMod>>();
+
             foreach (var mod in dismissed)
                 foreach (var source in mod.Deltas.GroupBy(delta => delta.CollectionId))
                 {
@@ -161,6 +169,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             foreach (var (sourceId, mods) in groups.OrderBy(group => SourceName(group.Key), StringComparer.Ordinal).ThenBy(group => group.Key))
             {
                 rows.Add(($"From {SourceName(sourceId)} ({sourceId})", null, 0));
+
                 foreach (var mod in mods)
                     rows.Add((null, mod, 0));
             }
@@ -174,6 +183,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             foreach (var group in ignored.GroupBy(entry => entry.Source, StringComparer.Ordinal))
             {
                 rows.Add(($"Source: {group.Key ?? "Unknown source"}", null, 0));
+
                 foreach (var entry in group)
                     rows.Add((string.IsNullOrWhiteSpace(entry.Title) ? $"Workshop item {entry.Id}" : entry.Title, null, entry.Id));
             }
@@ -187,6 +197,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         var content = ScrollContents(list, collections.Count, ref collectionScroll);
         Widgets.BeginScrollView(list, ref collectionScroll, content, showScrollbars: true);
         var (first, last) = VisibleRows(list, collectionScroll, collections.Count);
+
         for (var i = first; i < last; i++)
         {
             var (id, title, added, removed, addedSquares, removedSquares) = collections[i];
@@ -238,6 +249,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         if (added == 0 || removed == 0)
             return added == 0 ? (0, DiffSquareCount) : (DiffSquareCount, 0);
         var addedSquares = Math.Clamp((int)Math.Round(added * (double)DiffSquareCount / total), 1, DiffSquareCount - 1);
+
         return (addedSquares, DiffSquareCount - addedSquares);
     }
 
@@ -267,11 +279,13 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             if (Widgets.ButtonText(new Rect(pane.x + 139, controlsY, 108, 26), "Clear selection", active: SelectedCount != 0))
                 SetAll(false);
         }
+
         var listTop = managingIgnored ? 32 : 62;
         var list = new Rect(pane.x, pane.y + listTop, pane.width, Math.Max(0, pane.height - listTop));
         var content = ScrollContents(list, rows.Count, ref modScroll);
         Widgets.BeginScrollView(list, ref modScroll, content, showScrollbars: true);
         var (first, last) = VisibleRows(list, modScroll, rows.Count);
+
         for (var i = first; i < last; i++)
         {
             var row = new Rect(0, i * RowHeight, content.width, RowHeight);
@@ -413,6 +427,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             else
                 Select(selected, !managingIgnored);
         }
+
         if (!managingIgnored)
         {
             button.x = rect.width - 3 * buttonWidth - 12;
@@ -422,6 +437,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             if (CollectionWidgets.ActionButton(button, $"Unsubscribe from {unsubscriptionCount}", unsubscriptionCount > 0))
                 ConfirmUnsubscribe();
         }
+
         button.x = rect.width - buttonWidth;
         if (Widgets.ButtonText(button, "Close"))
             Close();
@@ -441,6 +457,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     private void Apply(IEnumerable<ReviewMod> mods, bool subscribe)
     {
         var queued = 0;
+
         foreach (var mod in mods)
             if (CollectionsIntegration.QueueSubscription(mod.Mod.Id, subscribe, profile))
                 queued++;
@@ -461,11 +478,13 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
                 : "Could not save reviewed changes. Please try again.";
             if (stale)
                 renderedVersion = -1;
+
             return;
         }
 
         selectedRemovals.RemoveWhere(acknowledged.Contains);
         var remainingIds = profile.Changes.Values.SelectMany(change => change.Mods).Select(change => change.Mod.Id).ToHashSet();
+
         foreach (var id in affectedIds)
             if (!remainingIds.Contains(id))
                 excludedAdditions.Remove(id);
@@ -474,6 +493,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             var remaining = undo.Deltas.Where(delta => !acknowledged.Contains(delta)).ToArray();
             undoIgnore = remaining.Length == 0 ? null : undo with { Deltas = remaining };
         }
+
         feedback = scope == 0 ? "Marked all displayed collections reviewed. Steam was not changed."
             : "Marked this collection reviewed. Steam was not changed.";
     }
@@ -515,6 +535,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     {
         var height = count * RowHeight;
         scroll.y = Math.Clamp(scroll.y, 0, Math.Max(0, height - list.height));
+
         return new Rect(0, 0, list.width - 16, height);
     }
 }

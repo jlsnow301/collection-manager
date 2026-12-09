@@ -19,6 +19,7 @@ internal static class CollectionModFilters
     {
         mods.Clear();
         nestedCollections.Clear();
+
         foreach (var member in members)
         {
             if (!member.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
@@ -29,6 +30,7 @@ internal static class CollectionModFilters
                     nestedCollections.Add(member);
                 continue;
             }
+
             var show = filter switch
             {
                 CollectionModFilter.Invalid => !member.Available,
@@ -44,9 +46,11 @@ internal static class CollectionModFilters
     internal static int CountUnavailable(WorkshopMember[] members)
     {
         var count = 0;
+
         foreach (var member in members)
             if (!member.Available)
                 count++;
+
         return count;
     }
 }

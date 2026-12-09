@@ -23,6 +23,7 @@ internal sealed class AddonsListFilter
             {
                 if (id != 0 && collection.Id != id)
                     continue;
+
                 foreach (var member in collection.Members)
                     if (!member.IsCollection)
                         nextMemberIds.Add(member.Id);
@@ -77,9 +78,11 @@ internal sealed class AddonsListProjectionCache<T> where T : class
         initialized = true;
 
         visible.Clear();
+
         foreach (var item in source)
             if (filter.Includes(publishedFileId(item)))
                 visible.Add(item);
+
         return true;
     }
 
@@ -87,9 +90,11 @@ internal sealed class AddonsListProjectionCache<T> where T : class
     {
         if (source.Count != count)
             return false;
+
         for (var index = 0; index < count; index++)
             if (!ReferenceEquals(source[index], snapshot[index]))
                 return false;
+
         return true;
     }
 
@@ -98,6 +103,7 @@ internal sealed class AddonsListProjectionCache<T> where T : class
         count = source.Count;
         if (snapshot.Length < count)
             Array.Resize(ref snapshot, Math.Max(count, snapshot.Length * 2));
+
         for (var index = 0; index < count; index++)
             snapshot[index] = source[index];
     }

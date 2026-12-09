@@ -11,6 +11,7 @@ internal static class AddonsDrag
     {
         if (ReferenceEquals(lists.Visible, lists.Native))
             return row;
+
         return (uint)row < (uint)lists.Visible.Count ? lists.Native.IndexOf(lists.Visible[row]) : -1;
     }
 
@@ -23,6 +24,7 @@ internal static class AddonsDrag
         if (lists.Visible.Count == 0)
             return lists.Native.Count;
         var anchor = NativeRow(lists, slot == 0 ? 0 : slot - 1);
+
         return anchor < 0 || slot == 0 ? anchor : anchor + 1;
     }
 
@@ -34,6 +36,7 @@ internal static class AddonsDrag
             var lists = AddonsPage.DragLists(__instance, active: true);
             from = NativeRow(lists, from);
             to = NativeSlot(lists, to);
+
             return from >= 0 && to >= 0;
         }
     }
@@ -47,13 +50,17 @@ internal static class AddonsDrag
             {
                 from = NativeRow(AddonsPage.DragLists(__instance, active: false), from);
                 to = NativeSlot(AddonsPage.DragLists(__instance, active: true), to);
+
                 return from >= 0 && to >= 0;
             }
+
             if (fromGroup == 1 && toGroup == 0)
             {
                 from = NativeRow(AddonsPage.DragLists(__instance, active: true), from);
+
                 return from >= 0;
             }
+
             return true;
         }
     }
