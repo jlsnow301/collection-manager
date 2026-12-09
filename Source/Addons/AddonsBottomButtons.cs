@@ -22,8 +22,21 @@ internal static class AddonsBottomButtons
 
     private static void DrawCollections(WidgetRow row, Page_ModsConfig page)
     {
-        if (row.ButtonText("Collections", fixedWidth: CollectionsWidth))
+        var rect = row.ButtonRect("Collections", CollectionsWidth);
+        if (Widgets.ButtonText(rect, "Collections"))
             Find.WindowStack.Add(new CollectionsPage(page));
+
+        if (Event.current.type != EventType.Repaint)
+            return;
+
+        if (!CollectionsMod.WelcomeTourShown)
+        {
+            Find.WindowStack.Add(new CollectionWelcomeTour(page));
+            CollectionsMod.MarkWelcomeTourShown();
+        }
+
+        if (Find.WindowStack.WindowOfType<CollectionWelcomeTour>() is { } tour && tour.ModsPage == page)
+            CollectionWelcomeTour.Highlight(rect);
     }
 
     private static List<ModMetaData> CopyScope(List<ModMetaData> rendered) => new(rendered);

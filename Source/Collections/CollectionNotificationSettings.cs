@@ -13,6 +13,7 @@ internal enum CollectionNotificationMode
 public sealed class CollectionNotificationSettings : ModSettings
 {
     private int mode = (int)CollectionNotificationMode.ModsButton;
+    internal bool WelcomeTourShown;
 
     internal CollectionNotificationMode Mode
     {
@@ -26,6 +27,7 @@ public sealed class CollectionNotificationSettings : ModSettings
     {
         base.ExposeData();
         Scribe_Values.Look(ref mode, "notificationMode", (int)CollectionNotificationMode.ModsButton);
+        Scribe_Values.Look(ref WelcomeTourShown, "welcomeTourShown");
     }
 }
 
@@ -39,6 +41,13 @@ public sealed class CollectionsMod : Mod
     }
 
     internal static CollectionNotificationMode NotificationMode => settings?.Mode ?? CollectionNotificationMode.ModsButton;
+    internal static bool WelcomeTourShown => settings?.WelcomeTourShown ?? true;
+
+    internal static void MarkWelcomeTourShown()
+    {
+        settings.WelcomeTourShown = true;
+        settings.Write();
+    }
 
     public override string SettingsCategory() => "Collections";
 

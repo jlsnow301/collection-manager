@@ -8,4 +8,8 @@ The installed-API probe initially looked for a global `ilspycmd` shim that was n
 
 The performance regression tests initially failed to compile without `using System` for `Array`. The startup test also tried to consume announcements before the queued lookup wave drained; the title-screen announcement intentionally waits for all queued lookups.
 
+The welcome-tour API probe returned exit code 1 after its final filtered Unity event lookup despite printing matches. Targeted follow-up probes confirmed the installed button and window APIs.
+
+The welcome-tour smoke harness initially hit missing game fonts and preferences and omitted `CollectionProfile`'s optional constructor argument in reflection. It passed with those fixtures supplied and with `CollectionsIntegration` owning Harmony registration; manually registering the toolbar patch first applied its transpiler twice.
+
 Reusable verification guidance lives in the [local RimWorld modding skill](.omp/skills/rimworld-modding-local/SKILL.md#references).
