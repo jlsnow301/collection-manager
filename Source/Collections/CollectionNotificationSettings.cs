@@ -63,10 +63,13 @@ public sealed class CollectionsMod : Mod
         var width = inRect.width;
         if (Widgets.RadioButtonLabeled(new Rect(inRect.x, inRect.y + 80, width, 30), "! next to Mods", settings.Mode == CollectionNotificationMode.ModsButton))
             settings.Mode = CollectionNotificationMode.ModsButton;
+
         if (Widgets.RadioButtonLabeled(new Rect(inRect.x, inRect.y + 116, width, 30), "Top-left title-screen text with View and Dismiss", settings.Mode == CollectionNotificationMode.TitleScreenLog))
             settings.Mode = CollectionNotificationMode.TitleScreenLog;
+
         if (Widgets.RadioButtonLabeled(new Rect(inRect.x, inRect.y + 152, width, 30), "Off", settings.Mode == CollectionNotificationMode.Off))
             settings.Mode = CollectionNotificationMode.Off;
+
         Text.Font = oldFont;
     }
 }

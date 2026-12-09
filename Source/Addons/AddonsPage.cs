@@ -64,6 +64,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
 
         foreach (var collection in view.followed)
             options.Add(new(collection.Title, () => view.Choose(active, collection.Id)));
+
         Find.WindowStack.Add(new FloatMenu(options));
     }
 
@@ -74,6 +75,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         var filter = FilterFor(active);
         if (filter.Id == id)
             return;
+
         filter.Update(id, followed);
         ResetScroll(active);
     }
@@ -121,6 +123,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
                 var index = view.anchor.Active == active && restoredAnchor != null ? list.IndexOf(restoredAnchor) : -1;
                 if (index < 0)
                     index = list.IndexOf(primary);
+
                 view.SetSelection(index, active);
                 view.hadProjection = false;
             }
@@ -134,9 +137,11 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         if (view.activeFilter.Id != null)
             view.activeProjection.Update(view.activeFilter, lists.Active, activeOrder, view.visibleActive,
                 installedVersion, search, PublishedFileId);
+
         if (view.InactiveFiltered)
             view.inactiveProjection.Update(view.inactiveFilter, lists.Inactive, activeOrder, view.visibleInactive,
                 installedVersion, search, PublishedFileId);
+
         var selection = SelectedMods(page);
 
         for (var index = selection.Count - 1; index >= 0; index--)
@@ -146,6 +151,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             if (filter.Id != null && !filter.Includes(CollectionsIntegration.PublishedFileId(mod)))
                 selection.RemoveAt(index);
         }
+
         view.ProjectSelection();
         view.projecting = true;
 
@@ -181,6 +187,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
 
         if (index < 0)
             index = visible.IndexOf(selection.Primary);
+
         SetSelection(index, active);
     }
 
@@ -281,6 +288,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             {
                 if (instruction.opcode == OpCodes.Ldstr)
                     captionKey = instruction.operand as string;
+
                 if (instruction.Calls(label) && captionKey is "Disabled" or "Enabled")
                 {
                     yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction).MoveBlocksFrom(instruction);
@@ -305,6 +313,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
                     activeReads++;
                 }
             }
+
             if (listReads != 1 || activeReads != 1 || headers != 2)
                 throw new InvalidOperationException("The native Mods list and header anchors could not be located.");
         }
@@ -313,9 +322,11 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         {
             if (!Views.TryGetValue(__instance, out var view))
                 return;
+
             view.drawing = false;
             if (view.projecting)
                 view.RestoreSelection();
+
             view.nativeActive = null;
             view.nativeInactive = null;
         }
@@ -343,6 +354,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
 
                 readInactiveGroup = instruction.LoadsField(inactiveGroup);
             }
+
             if (downloads != 1)
                 throw new InvalidOperationException("The native Mods download anchor could not be located.");
         }
@@ -361,6 +373,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
                 yield return instruction;
                 if (!instruction.Calls(button))
                     continue;
+
                 yield return new CodeInstruction(OpCodes.Ldarg_0);
                 yield return new CodeInstruction(OpCodes.Ldarg_2);
                 yield return new CodeInstruction(OpCodes.Ldarg_3);
@@ -368,6 +381,7 @@ internal sealed class AddonsPage(Page_ModsConfig page)
                 yield return Call(nameof(PrepareRowSelection));
                 buttons++;
             }
+
             if (buttons != 1)
                 throw new InvalidOperationException("The native Mods selection anchor could not be located.");
         }

@@ -24,10 +24,12 @@ internal static class CollectionModFilters
         {
             if (!member.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
                 continue;
+
             if (member.IsCollection)
             {
                 if (filter == CollectionModFilter.All || filter == CollectionModFilter.Invalid && !member.Available)
                     nestedCollections.Add(member);
+
                 continue;
             }
 

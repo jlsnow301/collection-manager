@@ -73,6 +73,7 @@ internal sealed class CollectionLookupDialog : Window
 
         if ((checkingId == 0 ? message : profile.Progress(checkingId)) is { } status)
             Widgets.Label(new Rect(0, 98, rect.width, rect.height - 98), status);
+
         Text.Font = oldFont;
     }
 

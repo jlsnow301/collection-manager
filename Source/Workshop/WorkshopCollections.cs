@@ -33,6 +33,7 @@ internal static class WorkshopCollections
         input = input.Trim();
         if (TryNumber(input, out id))
             return true;
+
         if (!Uri.TryCreate(input, UriKind.Absolute, out var url) ||
             url.Scheme is not ("https" or "http") ||
             url.Host is not ("steamcommunity.com" or "www.steamcommunity.com") ||
@@ -47,8 +48,10 @@ internal static class WorkshopCollections
             var separator = entry.IndexOf('=');
             if (separator < 0 || Uri.UnescapeDataString(entry[..separator]) != "id")
                 continue;
+
             if (found || !TryNumber(Uri.UnescapeDataString(entry[(separator + 1)..]), out id))
                 return false;
+
             found = true;
         }
 
@@ -65,6 +68,7 @@ internal static class WorkshopCollections
         var roots = Rows(collection, "collectiondetails");
         if (roots.GetArrayLength() != 1 || ReadId(roots[0]) != id)
             throw new InvalidDataException("Steam did not return the requested collection.");
+
         var root = roots[0];
         if (root.GetProperty("result").GetInt32() != 1)
             throw new InvalidDataException("Not an accessible Workshop collection.");
@@ -77,6 +81,7 @@ internal static class WorkshopCollections
                 if (child != id)
                     children.Add((child, row.GetProperty("sortorder").GetInt32(), row.GetProperty("filetype").GetInt32() == 2));
             }
+
         var ordered = children.OrderBy(child => child.Order).DistinctBy(child => child.Id).ToArray();
         var batchCount = (ordered.Length + 1 + DetailBatchSize - 1) / DetailBatchSize;
         var timeoutSeconds = Math.Min(MaxDetailTimeoutSeconds, DetailBatchTimeoutSeconds * batchCount);
@@ -99,8 +104,10 @@ internal static class WorkshopCollections
                     throw new InvalidDataException("Steam returned unexpected Workshop details.");
             }
         }
+
         if (details.Count != ordered.Length + 1)
             throw new InvalidDataException("Steam returned incomplete Workshop details.");
+
         if (!details[id].Available)
             throw new InvalidDataException("This is not a public RimWorld Workshop collection.");
 

@@ -19,10 +19,13 @@ internal static class AddonsDrag
     {
         if (ReferenceEquals(lists.Visible, lists.Native))
             return slot;
+
         if ((uint)slot > (uint)lists.Visible.Count)
             return -1;
+
         if (lists.Visible.Count == 0)
             return lists.Native.Count;
+
         var anchor = NativeRow(lists, slot == 0 ? 0 : slot - 1);
 
         return anchor < 0 || slot == 0 ? anchor : anchor + 1;

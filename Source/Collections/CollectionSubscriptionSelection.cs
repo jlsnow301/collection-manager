@@ -10,7 +10,9 @@ internal sealed class CollectionSubscriptionSelection
 
     internal int EligibleCount => eligible.Count;
     internal int SelectedCount { get; private set; }
+
     internal bool IsEligible(ulong id) => eligible.Contains(id);
+
     internal bool IsSelected(ulong id) => selectByDefault != exceptions.Contains(id);
 
     internal void ClearEligibility()
@@ -36,10 +38,12 @@ internal sealed class CollectionSubscriptionSelection
     {
         if (selected == IsSelected(id) || !IsEligible(id))
             return;
+
         if (selected == selectByDefault)
             exceptions.Remove(id);
         else
             exceptions.Add(id);
+
         SelectedCount += selected ? 1 : -1;
     }
 

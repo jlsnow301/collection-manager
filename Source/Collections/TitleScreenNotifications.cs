@@ -48,6 +48,7 @@ internal static class TitleScreenNotifications
             {
                 if (options[i].label != modsLabel)
                     continue;
+
                 options[i] = new ModsOptionWithChanges(options[i], profile);
                 break;
             }
@@ -101,6 +102,7 @@ internal static class TitleScreenNotifications
             var button = new Rect(pos.x + modsWidth + gap, pos.y, buttonWidth, height);
             if (Widgets.ButtonText(button, "!", drawBackground: true, doMouseoverSound: true, textColor: Color.yellow))
                 CollectionsIntegration.OpenChanges(profile);
+
             changesButtonHovered = Event.current.type == EventType.Repaint && button.Contains(Event.current.mousePosition);
 
             return height;
@@ -141,6 +143,7 @@ internal static class TitleScreenNotifications
 
         if (Widgets.ButtonText(new Rect(panel.x + 100, panel.y + 34, 84, 26), "Dismiss"))
             pending = false;
+
         Text.Font = oldFont;
     }
 }

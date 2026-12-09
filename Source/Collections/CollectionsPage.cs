@@ -110,10 +110,12 @@ internal sealed class CollectionsPage : Page
             var review = new Rect(0, 0, halfWidth, 30);
             if (Widgets.ButtonText(review, reviewLabel, active: reviewCount != 0))
                 CollectionsIntegration.OpenChanges(profile, profile.Change(selected) != null ? selected : 0);
+
             TooltipHandler.TipRegion(review, "Review queued collection changes without changing Steam.");
             var add = new Rect(halfWidth + gap, 0, halfWidth, 30);
             if (Widgets.ButtonText(add, "+ Add collection"))
                 Find.WindowStack.Add(new CollectionLookupDialog(profile, SelectLookupResult));
+
             if (showInvalid || showIgnored)
             {
                 var both = showInvalid && showIgnored;
@@ -124,6 +126,7 @@ internal sealed class CollectionsPage : Page
                     var invalid = new Rect(0, rowY, rowWidth, 30);
                     if (Widgets.ButtonText(invalid, $"Invalid ({pane.UnavailableCount})"))
                         pane.ShowInvalid();
+
                     TooltipHandler.TipRegion(invalid, "Show unavailable Workshop items.");
                 }
 
@@ -132,6 +135,7 @@ internal sealed class CollectionsPage : Page
                     var ignored = new Rect(both ? rowWidth + gap : 0, rowY, rowWidth, 30);
                     if (Widgets.ButtonText(ignored, $"Ignored ({ignoredCount})"))
                         CollectionChangesDialog.OpenIgnored(profile);
+
                     TooltipHandler.TipRegion(ignored, $"Manage {ignoredCount} always-ignored mods.");
                 }
 
@@ -147,6 +151,7 @@ internal sealed class CollectionsPage : Page
             var invalid = new Rect(x, 0, invalidWidth, 30);
             if (Widgets.ButtonText(invalid, $"Invalid ({pane.UnavailableCount})"))
                 pane.ShowInvalid();
+
             TooltipHandler.TipRegion(invalid, "Show unavailable Workshop items.");
             x += invalidWidth + gap;
         }
@@ -154,6 +159,7 @@ internal sealed class CollectionsPage : Page
         var reviewButton = new Rect(x, 0, reviewWidth, 30);
         if (Widgets.ButtonText(reviewButton, reviewLabel, active: reviewCount != 0))
             CollectionsIntegration.OpenChanges(profile, profile.Change(selected) != null ? selected : 0);
+
         TooltipHandler.TipRegion(reviewButton, "Review queued collection changes without changing Steam.");
         x += reviewWidth + gap;
         if (showIgnored)
@@ -161,6 +167,7 @@ internal sealed class CollectionsPage : Page
             var ignored = new Rect(x, 0, ignoredWidth, 30);
             if (Widgets.ButtonText(ignored, $"Ignored ({ignoredCount})"))
                 CollectionChangesDialog.OpenIgnored(profile);
+
             TooltipHandler.TipRegion(ignored, $"Manage {ignoredCount} always-ignored mods.");
             x += ignoredWidth + gap;
         }
@@ -197,6 +204,7 @@ internal sealed class CollectionsPage : Page
     {
         if (selected == id)
             return;
+
         selected = id;
         profile.SetSelectedPreview(id == 0 ? null : id);
         pane.ResetSelection();
@@ -236,9 +244,11 @@ internal sealed class CollectionsPage : Page
                 Widgets.DrawHighlightSelected(row);
             else
                 Widgets.DrawHighlightIfMouseover(row);
+
             var title = profile.Change(item.Id) == null ? item.Title : $"{item.Title} · Updated";
             if (item.SuggestedBy != null)
                 title = CollectionProvenance.InlineText(title);
+
             Widgets.Label(new Rect(7, row.y + 4, rowWidth - 14, 24), title.Truncate(rowWidth - 14));
             TooltipHandler.TipRegion(row, item.SuggestedBy is { } parent
                 ? $"{CollectionProvenance.Nested(parent, followed: true)}\n{title}" : title);
@@ -246,6 +256,7 @@ internal sealed class CollectionsPage : Page
             if (Widgets.ButtonInvisible(row))
                 Select(item.Id);
         }
+
         Widgets.EndScrollView();
     }
 
@@ -253,6 +264,7 @@ internal sealed class CollectionsPage : Page
     {
         if (!WorkshopMenuOptions.ConsumeContextClick(row, item.Id))
             return;
+
         var following = item.Followed != null;
         var canToggle = following || item.Unfollowed || !profile.IsChecking(item.Id);
         var options = WorkshopMenuOptions.Create(item.Id);
@@ -320,6 +332,7 @@ internal sealed class CollectionsPage : Page
         {
             if (Widgets.ButtonText(new Rect(actionX, y, 90, 28), "Unfollow"))
                 ToggleFollowing(item);
+
             if (Widgets.ButtonText(new Rect(rect.xMax - 77, y, 77, 28), "Recheck", active: !checking))
                 profile.Recheck(item.Id);
         }
@@ -327,6 +340,7 @@ internal sealed class CollectionsPage : Page
         {
             if (retry && Widgets.ButtonText(new Rect(actionX, y, 79, 28), "Retry"))
                 profile.Check(item.Id);
+
             if (Widgets.ButtonText(new Rect(rect.xMax - 82, y, 82, 28), "Follow", active: !checking))
                 ToggleFollowing(item);
         }
@@ -334,6 +348,7 @@ internal sealed class CollectionsPage : Page
         y += 37;
         if (status != null)
             y = DrawDetailLine(rect, y, !checking && following ? $"{status} Showing the saved list." : status);
+
         Widgets.DrawLineHorizontal(rect.x, y, rect.width);
         y += 6;
         if (collection != null && y < rect.yMax && pane.Draw(new Rect(rect.x, y, rect.width, rect.yMax - y)) is > 0 and var nestedId)

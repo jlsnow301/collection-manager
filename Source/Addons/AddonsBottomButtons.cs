@@ -50,10 +50,12 @@ internal static class AddonsBottomButtons
         {
             if (!mod.OnSteamWorkshop)
                 continue;
+
             var id = (ulong)mod.GetPublishedFileId();
             if (id != 0 && ids.Add(id))
                 targets.Add((mod, id, mod.Name));
         }
+
         if (targets.Count == 0)
         {
             Find.WindowStack.Add(new Dialog_MessageBox("No Workshop mods match this option."));
@@ -96,6 +98,7 @@ internal static class AddonsBottomButtons
 
                 yield return instruction;
             }
+
             if (confirmations != 1)
                 throw new InvalidOperationException("The scoped Mods menu confirmation anchor could not be located.");
         }
@@ -149,6 +152,7 @@ internal static class AddonsBottomButtons
                 rows++;
             }
         }
+
         if (rows != 1 || groups != 1 || listReads != 1 || scopeCopies != 1)
             throw new InvalidOperationException("The native Mods bottom button or rendered scope anchors could not be located.");
     }

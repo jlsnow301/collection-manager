@@ -27,6 +27,7 @@ internal sealed class AddonsListFilter
                 foreach (var member in collection.Members)
                     if (!member.IsCollection)
                         nextMemberIds.Add(member.Id);
+
                 if (id != 0)
                 {
                     Id = id;

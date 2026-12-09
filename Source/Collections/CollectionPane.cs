@@ -46,6 +46,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
     {
         if (ReferenceEquals(collection, next))
             return;
+
         collection = next;
         UnavailableCount = next == null ? 0 : CollectionModFilters.CountUnavailable(next.Members);
         summary = null;
@@ -76,6 +77,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
                 FilterOption(CollectionModFilter.Missing), FilterOption(CollectionModFilter.Invalid),
                 FilterOption(CollectionModFilter.All), FilterOption(CollectionModFilter.Ignored)
             ]));
+
         TooltipHandler.TipRegion(filterButton, "Missing: available, uninstalled, not ignored.\nInvalid: unavailable Workshop items.\nAll: every listed mod and nested collection.\nIgnored: mods you chose to ignore.");
         search.OnGUI(new Rect(filterButton.xMax + 8, rect.y, Math.Min(250, rect.width - filterWidth - 8), 26));
         var nextQuery = search.filter.Text?.Trim() ?? "";
@@ -187,12 +189,14 @@ internal sealed class CollectionPane(CollectionProfile profile)
         var progress = profile.Progress(member.Id);
         if (!member.Available || checking)
             CollectionWidgets.DrawStatus(new Rect(title.x, y + 21, title.width, 21), member.Available ? "Checking…" : "Unavailable");
+
         var detail = progress ?? profile.Error(member.Id);
         var tooltip = $"{CollectionProvenance.Nested(collection, profile.Get(collection.Id) != null)}\n{titleText}";
         TooltipHandler.TipRegion(new Rect(title.x, y, title.width, RowHeight), detail == null ? tooltip : $"{tooltip}\n{detail}");
 
         if (followed)
             return Widgets.ButtonText(button, "View");
+
         if (member.Available && Widgets.ButtonText(button, "Follow", active: !checking))
             profile.Follow(member.Id);
 
@@ -240,6 +244,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
     {
         if (Widgets.ButtonText(new Rect(rect.x, rect.y, 72, 26), "Select all", active: subscriptions.SelectedCount != subscriptions.EligibleCount))
             subscriptions.SetAll(true);
+
         if (Widgets.ButtonText(new Rect(rect.x + 76, rect.y, 52, 26), "Clear", active: subscriptions.SelectedCount > 0))
             subscriptions.SetAll(false);
 
@@ -251,6 +256,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
             : subscriptions.SelectedCount == subscriptions.EligibleCount ? "Subscribe to all" : $"Subscribe to {subscriptions.SelectedCount}";
         if (CollectionWidgets.ActionButton(button, label, queued == 0 && steamOnline && subscriptions.SelectedCount > 0))
             CollectionsIntegration.QueueSubscriptions(subscriptions.SelectedIds());
+
         TooltipHandler.TipRegion(button, queued != 0 ? "Queued Workshop requests are sent gradually at the title screen. They pause in a save or while Steam is offline."
             : subscriptions.SelectedCount == 0 && steamOnline ? "Select at least one mod to subscribe."
             : "Subscribe to selected mods, including mods hidden by search or filters. This does not enable them. Requests pause while you play.");
@@ -262,6 +268,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
     {
         if (filter == value)
             return;
+
         filter = value;
         filterDirty = true;
         scroll = default;
@@ -306,13 +313,16 @@ internal sealed class CollectionPane(CollectionProfile profile)
         {
             if (member.IsCollection)
                 continue;
+
             total++;
             var isSubscribed = canRead && CollectionsIntegration.IsSubscribed(member.Id);
             if (isSubscribed)
                 subscribed++;
+
             if (member.Available && CollectionsIntegration.CanSubscribe(profile, member.Id, online, isSubscribed))
                 subscriptions.AddEligible(member.Id);
         }
+
         summary = !canRead ? $"{total} mods · Steam offline"
             : $"{subscribed} / {total} subscribed{(online ? "" : " · Steam offline")}";
     }

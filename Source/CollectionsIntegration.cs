@@ -34,20 +34,27 @@ internal static class CollectionsIntegration
     }
 
     internal static CollectionProfile Profile => profile ??= new CollectionProfile(Path.Combine(GenFilePaths.ConfigFolderPath, "Collections.json"));
+
     internal static ModMetaData Installed(ulong id) => installed.GetValueOrDefault(id);
+
     internal static ulong PublishedFileId(ModMetaData mod) => workshopIdentity.PublishedFileId(mod);
+
     internal static string SubscriptionError(ulong id) => subscriptionErrors.GetValueOrDefault(id);
+
     internal static bool CanReadSteamState => SteamManager.Initialized;
     internal static bool SteamOnline => CanReadSteamState && SteamUser.BLoggedOn();
     internal static long SubscriptionVersion { get; private set; }
     internal static long InstalledVersion { get; private set; }
     internal static int QueuedSubscriptionCount => subscriptionQueue.Count;
+
     internal static bool IsSubscribed(ulong id) => CanReadSteamState && IsSubscribed(ItemState(id));
 
     internal static void ViewInSteam(ulong id) => SteamUtility.OpenWorkshopPage(new PublishedFileId_t(id));
+
     internal static void ViewInBrowser(ulong id) => Application.OpenURL($"https://steamcommunity.com/sharedfiles/filedetails/?id={id}");
 
     private static EItemState ItemState(ulong id) => (EItemState)SteamUGC.GetItemState(new PublishedFileId_t(id));
+
     private static bool IsSubscribed(EItemState state) => (state & EItemState.k_EItemStateSubscribed) != 0;
 
     internal static bool CanSubscribe(CollectionProfile current, ulong id, bool online, bool subscribed) =>
@@ -72,13 +79,20 @@ internal static class CollectionsIntegration
     internal static string SubscriptionStatus(ulong id, bool online, ModMetaData installed)
     {
         if (PendingSubscription(id) is { } pending) return pending;
+
         if (subscriptionErrors.ContainsKey(id)) return "Failed";
+
         if (installed != null) return installed.Active ? "Enabled" : "Disabled";
+
         if (!CanReadSteamState) return "Offline";
+
         var state = ItemState(id);
         if (!IsSubscribed(state)) return online ? "Not subscribed" : "Offline";
+
         if ((state & EItemState.k_EItemStateInstalled) != 0) return "Not loaded";
+
         if ((state & EItemState.k_EItemStateDownloading) != 0) return "Downloading…";
+
         if ((state & EItemState.k_EItemStateDownloadPending) != 0) return "Download pending";
 
         return "Subscribed · not installed";
@@ -96,6 +110,7 @@ internal static class CollectionsIntegration
     {
         if (id == 0 || LocalSubscriptionBlock(current, id, subscribe) != null)
             return false;
+
         queuedSubscriptionActions.Add(id, subscribe);
         subscriptionQueue.Enqueue(new(id, subscribe, current ?? Profile, started));
         SubscriptionVersion++;
@@ -115,6 +130,7 @@ internal static class CollectionsIntegration
         var now = Environment.TickCount64;
         if (now < nextSubscriptionAt)
             return;
+
         nextSubscriptionAt = now + 100;
 
         for (var attempt = 0; attempt < 5 && subscriptionQueue.Count != 0; attempt++)
@@ -182,10 +198,12 @@ internal static class CollectionsIntegration
             {
                 if (subscriptionRequests.Remove(id, out var request))
                     request.Callback.Dispose();
+
                 if (failed)
                     subscriptionErrors[id] = $"Steam could not complete the {action}.";
                 else if (getResult(response) is var result && result != EResult.k_EResultOK)
                     subscriptionErrors[id] = $"Steam {action} failed: {result}.";
+
                 SubscriptionVersion++;
             });
             subscriptionRequests.Add(id, (subscribe, callback));
@@ -197,10 +215,10 @@ internal static class CollectionsIntegration
     {
         if (subscriptionInterruptionLogged)
             return;
+
         subscriptionInterruptionLogged = true;
         Log.Warning($"Collections: queued Workshop request for {id} paused: {reason}.");
     }
-
 
     internal static void OpenChanges(CollectionProfile current, ulong collectionId = 0)
     {
@@ -212,6 +230,7 @@ internal static class CollectionsIntegration
     {
         if (refreshingInstalledMods)
             return;
+
         refreshingInstalledMods = true;
         try
         {

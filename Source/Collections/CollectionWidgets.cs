@@ -9,6 +9,7 @@ internal static class CollectionWidgets
     {
         if ((index & 1) != 0)
             Widgets.DrawAltRect(row);
+
         Widgets.DrawHighlightIfMouseover(row);
     }
 

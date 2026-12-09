@@ -27,6 +27,7 @@ internal sealed class WorkshopModIdentity
             var directory = Normalize(item.Directory.FullName);
             if (ambiguousDirectories.Contains(directory))
                 continue;
+
             if (idsByDirectory.TryGetValue(directory, out var existing) && existing != id)
             {
                 idsByDirectory.Remove(directory);
@@ -50,6 +51,7 @@ internal sealed class WorkshopModIdentity
             if (id != 0 && (!installed.TryGetValue(id, out var match) || (!match.Active && mod.Active)))
                 installed[id] = mod;
         }
+
         modIds = currentModIds;
     }
 
@@ -57,6 +59,7 @@ internal sealed class WorkshopModIdentity
     {
         if (mod == null)
             return 0;
+
         if (modIds.TryGetValue(mod, out var id))
             return id;
 

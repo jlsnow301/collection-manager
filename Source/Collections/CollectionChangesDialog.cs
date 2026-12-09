@@ -11,11 +11,13 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     private bool managingIgnored = openIgnored;
     private bool reviewRefreshedThisFrame;
     private WorkshopCollection[] renderedSnapshots = [];
+
     internal static void OpenIgnored(CollectionProfile profile)
     {
         if (!Find.WindowStack.IsOpen(typeof(CollectionChangesDialog)))
             Find.WindowStack.Add(new CollectionChangesDialog(profile, 0, openIgnored: true));
     }
+
     private const float RowHeight = 48;
     private const int DiffSquareCount = 5;
     private static readonly Color AddedDiffColor = new(0.34f, 0.79f, 0.42f);
@@ -68,6 +70,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
 
         if (selected != 0 && profile.Change(selected) == null)
             Select(0, managingIgnored);
+
         RefreshRows();
         var top = 84f;
         if (profile.IgnoreLoadError is { } error)
@@ -93,10 +96,12 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         DrawFooter(rect);
         Text.Font = oldFont;
     }
+
     private void RefreshRows()
     {
         if (renderedVersion == profile.ReviewVersion)
             return;
+
         renderedVersion = profile.ReviewVersion;
         reviewRefreshedThisFrame = true;
         eligibilityRefreshRequired = true;
@@ -111,6 +116,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             var (addedSquares, removedSquares) = DiffSquares(updated.Added, updated.Removed);
             collections.Add((id, updated.After.Title, $"+{updated.Added}", $"-{updated.Removed}", addedSquares, removedSquares));
         }
+
         rows.Clear();
         if (managingIgnored)
         {
@@ -125,13 +131,16 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         {
             if (selected != 0 && id != selected)
                 continue;
+
             rows.Add((change.Details.Length == 0 ? change.After.Title : $"{change.After.Title} · {change.Details}", null, 0));
 
             foreach (var mod in groups[id])
                 rows.Add((null, mod, 0));
+
             if (selected != 0 && !groups.Contains(id) && change.Mods.Count != 0)
                 rows.Add(("No mod changes left in this view.", null, 0));
         }
+
         if (rows.Count == 0)
             rows.Add(("No collection changes to review.", null, 0));
     }
@@ -145,6 +154,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         else
         {
             var sourceNames = new Dictionary<ulong, string>();
+
             string SourceName(ulong collectionId)
             {
                 if (!sourceNames.TryGetValue(collectionId, out var name))
@@ -163,6 +173,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
                 {
                     if (!groups.TryGetValue(source.Key, out var mods))
                         groups.Add(source.Key, mods = new());
+
                     mods.Add(mod with { Deltas = source.ToArray() });
                 }
 
@@ -189,7 +200,6 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             }
     }
 
-
     private void DrawCollections(Rect pane)
     {
         Widgets.Label(new Rect(pane.x, pane.y, pane.width, 24), "Collections");
@@ -205,6 +215,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             CollectionWidgets.DrawBackground(row, i);
             DrawCollectionChoice(row, id, title, added, removed, addedSquares, removedSquares);
         }
+
         Widgets.EndScrollView();
     }
 
@@ -212,9 +223,11 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     {
         if (!managingIgnored && selected == id)
             Widgets.DrawHighlightSelected(row);
+
         DrawLabel(new Rect(5, row.y + 1, row.width - 10, 23), label);
         if (added != null)
             DrawDiff(row.x + 5, row.y + 25, added, removed, addedSquares, removedSquares);
+
         WorkshopMenuOptions.OpenOnRightClick(row, id);
         if (Widgets.ButtonInvisible(row))
             Select(id);
@@ -246,8 +259,10 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         var total = (long)added + removed;
         if (total <= DiffSquareCount)
             return (added, removed);
+
         if (added == 0 || removed == 0)
             return added == 0 ? (0, DiffSquareCount) : (DiffSquareCount, 0);
+
         var addedSquares = Math.Clamp((int)Math.Round(added * (double)DiffSquareCount / total), 1, DiffSquareCount - 1);
 
         return (addedSquares, DiffSquareCount - addedSquares);
@@ -266,6 +281,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             if (Widgets.ButtonText(mark, all ? "Mark all reviewed" : "Mark reviewed",
                 active: renderedSnapshots.Length != 0 && !reviewRefreshedThisFrame))
                 MarkReviewed();
+
             TooltipHandler.TipRegion(mark, reviewRefreshedThisFrame
                 ? "The review changed. Read the updated list before acknowledging it."
                 : "Acknowledging this review does not change Steam subscriptions, enabled mods, or load order.");
@@ -276,6 +292,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         {
             if (Widgets.ButtonText(new Rect(pane.x, controlsY, 133, 26), "Select all eligible", active: eligible.Count != 0))
                 SetAll(true);
+
             if (Widgets.ButtonText(new Rect(pane.x + 139, controlsY, 108, 26), "Clear selection", active: SelectedCount != 0))
                 SetAll(false);
         }
@@ -292,6 +309,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             var (heading, mod, ignoredId) = rows[i];
             if (mod != null || ignoredId != 0)
                 CollectionWidgets.DrawBackground(row, i);
+
             if (mod != null)
                 DrawMod(row, mod);
             else
@@ -302,9 +320,9 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
                     UnignoreMod(ignoredId);
             }
         }
+
         Widgets.EndScrollView();
     }
-
 
     private int SelectedCount => subscriptionCount + unsubscriptionCount;
 
@@ -315,6 +333,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         var urgent = eligibilityRefreshRequired || online != steamOnline || installedIndexVersion != installedVersion;
         if (!urgent && now < refreshAt)
             return;
+
         refreshAt = now + 500;
         steamOnline = online;
         installedVersion = installedIndexVersion;
@@ -329,6 +348,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         {
             if (mod == null)
                 continue;
+
             var id = mod.Mod.Id;
             if (mod.Subscription is not { } subscribe)
             {
@@ -344,6 +364,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             states[id] = new(block == null, error ?? block);
             if (block != null)
                 continue;
+
             eligible.Add(mod);
             if (IsChosen(mod, subscribe))
                 UpdateCount(subscribe, 1);
@@ -363,6 +384,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     {
         if (chosen == IsChosen(mod, subscribe))
             return;
+
         if (subscribe)
         {
             if (chosen) excludedAdditions.Remove(mod.Mod.Id); else excludedAdditions.Add(mod.Mod.Id);
@@ -372,6 +394,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             {
                 if (chosen) selectedRemovals.Add(delta); else selectedRemovals.Remove(delta);
             }
+
         UpdateCount(subscribe, chosen ? 1 : -1);
     }
 
@@ -404,6 +427,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         var action = new Rect(row.xMax - 93, row.y + 10, 93, 27);
         if (Widgets.ButtonText(action, managingIgnored ? "Restore" : "Ignore"))
             IgnoreChange(mod, !managingIgnored);
+
         if (!managingIgnored)
             TooltipHandler.TipRegion(action, "Hide this mod’s changes in the current review scope. This does not change Steam subscriptions.");
     }
@@ -413,6 +437,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         var y = rect.yMax - 65;
         if (feedback != null)
             DrawLabel(new Rect(0, y, rect.width - 82, 26), feedback);
+
         if (undoIgnore is { } ignored && Widgets.ButtonText(new Rect(rect.width - 76, y, 76, 26), "Undo"))
             IgnoreChange(ignored, false);
 
@@ -433,6 +458,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             button.x = rect.width - 3 * buttonWidth - 12;
             if (CollectionWidgets.ActionButton(button, $"Subscribe to {subscriptionCount}", subscriptionCount > 0))
                 Apply(Chosen(true), true);
+
             button.x += buttonWidth + 6;
             if (CollectionWidgets.ActionButton(button, $"Unsubscribe from {unsubscriptionCount}", unsubscriptionCount > 0))
                 ConfirmUnsubscribe();
@@ -461,6 +487,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         foreach (var mod in mods)
             if (CollectionsIntegration.QueueSubscription(mod.Mod.Id, subscribe, profile))
                 queued++;
+
         feedback = queued == 0 ? "No Workshop requests queued. Check the mod rows for status."
             : $"Queued {queued} Workshop request(s). Check the mod rows for status.";
         undoIgnore = null;
@@ -488,6 +515,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         foreach (var id in affectedIds)
             if (!remainingIds.Contains(id))
                 excludedAdditions.Remove(id);
+
         if (undoIgnore is { } undo)
         {
             var remaining = undo.Deltas.Where(delta => !acknowledged.Contains(delta)).ToArray();
@@ -515,6 +543,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     {
         if (selected == id && managingIgnored == showIgnored)
             return;
+
         selected = id;
         managingIgnored = showIgnored;
         renderedVersion = -1;
