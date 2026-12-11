@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using RimWorld;
@@ -9,10 +8,7 @@ namespace Collections;
 
 internal static class TitleScreenNotifications
 {
-    private static bool pending;
     private static bool changesButtonHovered;
-
-    internal static void QueueChangeNotification() => pending = true;
 
     [HarmonyPatch(typeof(MainMenuDrawer), nameof(MainMenuDrawer.DoMainMenuControls), typeof(Rect), typeof(bool))]
     private static class MainMenuModsOption
@@ -39,7 +35,6 @@ internal static class TitleScreenNotifications
     private static float DrawMainOptions(Rect rect, List<ListableOption> options)
     {
         if (Find.UIRoot is UIRoot_Entry && CanDrawNotice(Find.WindowStack)
-            && CollectionsMod.NotificationMode == CollectionNotificationMode.ModsButton
             && CollectionsIntegration.Profile is { } profile && profile.Changes.Count != 0)
         {
             string modsLabel = "Mods".Translate();
@@ -63,20 +58,6 @@ internal static class TitleScreenNotifications
         changesButtonHovered = false;
         if (showTooltip)
             DrawChangesTooltip();
-
-        if (!pending || Find.UIRoot is not UIRoot_Entry)
-            return;
-
-        var profile = CollectionsIntegration.Profile;
-        if (profile.Changes.Count == 0 || CollectionsMod.NotificationMode != CollectionNotificationMode.TitleScreenLog)
-        {
-            pending = false;
-
-            return;
-        }
-
-        if (CanDrawNotice(Find.WindowStack))
-            DrawLogNotification(profile);
     }
 
     private static bool CanDrawNotice(WindowStack windows)
@@ -121,29 +102,5 @@ internal static class TitleScreenNotifications
         Widgets.DrawWindowBackground(rect);
         Widgets.Label(new Rect(rect.x + 8f, rect.y + 6f, width - 16f, height - 12f), label);
         Text.Font = previousFont;
-    }
-
-    private static void DrawLogNotification(CollectionProfile profile)
-    {
-        var width = Math.Min(380f, UI.screenWidth - 32f);
-        if (width <= 0)
-            return;
-
-        var panel = new Rect(16, 148, width, 68);
-        Widgets.DrawBoxSolid(panel, new Color(0.06f, 0.06f, 0.06f, 0.88f));
-        var oldFont = Text.Font;
-        Text.Font = GameFont.Small;
-        Widgets.Label(new Rect(panel.x + 10, panel.y + 7, panel.width - 20, 25), "Collection Changes");
-
-        if (Widgets.ButtonText(new Rect(panel.x + 10, panel.y + 34, 84, 26), "View"))
-        {
-            pending = false;
-            CollectionsIntegration.OpenChanges(profile);
-        }
-
-        if (Widgets.ButtonText(new Rect(panel.x + 100, panel.y + 34, 84, 26), "Dismiss"))
-            pending = false;
-
-        Text.Font = oldFont;
     }
 }

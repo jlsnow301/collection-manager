@@ -12,4 +12,10 @@ The welcome-tour API probe returned exit code 1 after its final filtered Unity e
 
 The welcome-tour smoke harness initially hit missing game fonts and preferences and omitted `CollectionProfile`'s optional constructor argument in reflection. It passed with those fixtures supplied and with `CollectionsIntegration` owning Harmony registration; manually registering the toolbar patch first applied its transpiler twice.
 
+The preset cutover edit batch was rejected because a trailing settings-file anchor was not shown in the archived read. Use the actual final line from a numbered read. The settings override reference lookup could not run because no C# language server is installed.
+
+The first preset test compile found that the Workshop response error handler still requires `JsonException`, and FluentAssertions collection equivalence needs an enumerable of expected IDs.
+
+A malformed XML snapshot escaped the read filter: `InvalidDataException` is not an `IOException`. The player-state and preset import filters now handle it explicitly.
+
 Reusable verification guidance lives in the [local RimWorld modding skill](.omp/skills/rimworld-modding-local/SKILL.md#references).

@@ -86,7 +86,6 @@ public sealed class WorkshopCollectionsTests
         profile.IsChecking(Original.Id).Should().BeFalse();
         profile.Changes.Should().BeEmpty();
         profile.ReviewMods().Should().BeEmpty();
-        profile.TakeAnnouncements().Should().Be(0);
         profile.Get(Original.Id).Should().BeSameAs(loaded);
         File.ReadAllBytes(directory.Path).Should().Equal(savedBytes);
 
@@ -171,7 +170,7 @@ public sealed class WorkshopCollectionsTests
 
         internal ProfileDirectory()
         {
-            Path = System.IO.Path.Combine(directory.FullName, "Collections.json");
+            Path = System.IO.Path.Combine(directory.FullName, "Collections.xml");
             var profile = new CollectionProfile(Path, _ => Task.FromResult(Original));
             profile.Follow(Original.Id);
             profile.Update();

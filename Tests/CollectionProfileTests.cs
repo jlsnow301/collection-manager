@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Text.Json;
+using System.Xml.Linq;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -21,17 +21,17 @@ public sealed class CollectionProfileTests
     public void CreateProfileDirectory()
     {
         directory = Directory.CreateTempSubdirectory("collections-tests-");
-        path = Path.Combine(directory.FullName, "Collections.json");
+        path = Path.Combine(directory.FullName, "Collections.xml");
     }
 
     [TestCleanup]
     public void RemoveProfileDirectory() => directory.Delete(recursive: true);
 
     [TestMethod]
-    public void FollowPersistsWithoutAnnouncingAndUnfollowSurvivesRestart()
+    public void FollowPersistsWithoutCreatingChangesAndUnfollowSurvivesRestart()
     {
         var profile = FollowOriginal();
-        profile.TakeAnnouncements().Should().Be(0);
+        profile.Changes.Should().BeEmpty();
 
         var restarted = new CollectionProfile(path, _ => Task.FromResult(Original));
         restarted.Update();
@@ -64,7 +64,7 @@ public sealed class CollectionProfileTests
         refresh.SetResult(Changed);
         profile.Update();
 
-        profile.TakeAnnouncements().Should().Be(0);
+        profile.Changes.Should().BeEmpty();
         if (!restoreBeforeCompletion)
         {
             profile.Entries.Should().ContainSingle().Which.Preview.Title.Should().Be(Original.Title);
@@ -90,14 +90,14 @@ public sealed class CollectionProfileTests
     }
 
     [TestMethod]
-    public void StartupRefreshAnnouncesChangesOnceAndAdvancesSavedBaseline()
+    public void StartupRefreshPublishesChangesAndAdvancesSavedSnapshot()
     {
         FollowOriginal();
         var refresh = new TaskCompletionSource<WorkshopCollection>();
         var restarted = new CollectionProfile(path, _ => refresh.Task);
         restarted.Update();
         restarted.Get(Original.Id).Members.Should().Equal(Original.Members);
-        restarted.TakeAnnouncements().Should().Be(0);
+        restarted.Changes.Should().BeEmpty();
 
         refresh.SetResult(Changed);
         restarted.Update();
@@ -109,14 +109,11 @@ public sealed class CollectionProfileTests
         change.Removed.Should().Be(1);
         change.Mods.Should().Equal(new ModChange(null, Mod(4)), new ModChange(Mod(3), null));
         restarted.Get(Original.Id).Members.Should().Equal(Changed.Members);
-        restarted.TakeAnnouncements().Should().Be(1);
-        restarted.TakeAnnouncements().Should().Be(0);
 
         var nextBoot = new CollectionProfile(path, _ => Task.FromResult(Changed));
         nextBoot.Update();
         nextBoot.Get(Original.Id).Title.Should().Be(Changed.Title);
         nextBoot.Changes[Original.Id].After.Members.Should().Equal(Changed.Members);
-        nextBoot.TakeAnnouncements().Should().Be(0);
     }
 
     [TestMethod]
@@ -129,11 +126,11 @@ public sealed class CollectionProfileTests
 
         restarted.Get(Original.Id).Members.Should().Equal(Original.Members);
         restarted.Error(Original.Id).Should().Be("Could not reach the Steam Workshop.");
-        restarted.TakeAnnouncements().Should().Be(0);
+        restarted.Changes.Should().BeEmpty();
 
         var retryAfterRestart = new CollectionProfile(path, _ => Task.FromResult(Changed));
         retryAfterRestart.Update();
-        retryAfterRestart.TakeAnnouncements().Should().Be(1);
+        retryAfterRestart.Changes.Should().ContainKey(Original.Id);
     }
 
     [TestMethod]
@@ -165,8 +162,6 @@ public sealed class CollectionProfileTests
 
         profile.SetIgnored(2, true, Original).Should().BeTrue();
         profile.SetIgnored(3, true, Original).Should().BeTrue();
-        var saved = File.ReadAllText(Path.ChangeExtension(path, ".ignored.json"));
-        saved.Should().Contain("\"Id\":101").And.Contain("Original");
 
         var restarted = new CollectionProfile(path);
         restarted.IgnoredEntries().Should().Equal(
@@ -182,7 +177,7 @@ public sealed class CollectionProfileTests
         var profile = FollowOriginal();
         var initialVersion = profile.IgnoreVersion;
         var initialReviewVersion = profile.ReviewVersion;
-        Directory.CreateDirectory(Path.ChangeExtension(path, ".ignored.json.tmp"));
+        Directory.CreateDirectory(Path.ChangeExtension(path, ".ignored.xml.tmp"));
 
         profile.SetIgnored(2, true).Should().BeFalse();
         profile.IsIgnored(2).Should().BeFalse();
@@ -195,7 +190,7 @@ public sealed class CollectionProfileTests
     public void InvalidIgnoreSettingsBlockNewSubscriptionsWithoutDisablingRemovals()
     {
         FollowOriginal();
-        File.WriteAllText(Path.ChangeExtension(path, ".ignored.json"), "invalid JSON");
+        File.WriteAllText(Path.ChangeExtension(path, ".ignored.xml"), "invalid XML");
         var profile = new CollectionProfile(path, _ => Task.FromResult(Changed));
         profile.Update();
 
@@ -231,7 +226,7 @@ public sealed class CollectionProfileTests
     }
 
     [TestMethod]
-    public void StartupLookupsAreBoundedAndCompletedChangesDrainAsOneBatch()
+    public void StartupLookupsAreBoundedAndDrainTheQueue()
     {
         var ids = Enumerable.Range(101, 6).Select(id => (ulong)id).ToArray();
         SaveCollections(ids);
@@ -256,12 +251,10 @@ public sealed class CollectionProfileTests
 
         started.Take(startCount).Should().Equal(ids);
         profile.Changes.Should().HaveCount(4);
-        profile.TakeAnnouncements().Should().Be(0);
         completions[4].SetResult(Snapshot(ids[4], $"Collection {ids[4]}"));
         completions[5].SetResult(Snapshot(ids[5], $"Collection {ids[5]}"));
         profile.Update();
-        profile.TakeAnnouncements().Should().Be(4);
-        profile.TakeAnnouncements().Should().Be(0);
+        profile.Changes.Keys.Should().BeEquivalentTo(ids.Take(4));
     }
 
     [TestMethod]
@@ -280,7 +273,6 @@ public sealed class CollectionProfileTests
 
         File.ReadAllText(path).Should().Be(before);
         profile.Changes.Should().BeEmpty();
-        profile.TakeAnnouncements().Should().Be(0);
         foreach (var id in ids)
         {
             profile.Get(id).Title.Should().Be($"Collection {id}");
@@ -443,7 +435,6 @@ public sealed class CollectionProfileTests
         var snapshot = Changed;
         var profile = new CollectionProfile(path, _ => Task.FromResult(snapshot));
         profile.Update();
-        profile.TakeAnnouncements().Should().Be(1);
 
         var renamedMod = Mod(1) with { Title = "New name", Available = false };
         snapshot = Original with { Members = [renamedMod, Mod(2), Mod(3), Mod(5)] };
@@ -516,29 +507,25 @@ public sealed class CollectionProfileTests
     }
 
     [TestMethod]
-    public void RestartRestoresUnreviewedDiffWithoutAnnouncingAndRevertsToBaseline()
+    public void RestartRestoresUnreviewedDiffAndRevertsToBaseline()
     {
         FollowOriginal();
         var changed = new CollectionProfile(path, _ => Task.FromResult(Changed));
         changed.Update();
-        changed.TakeAnnouncements().Should().Be(1);
 
         var failedRefresh = new CollectionProfile(path, _ => Task.FromException<WorkshopCollection>(new HttpRequestException()));
         failedRefresh.Changes[Original.Id].After.Members.Should().Equal(Changed.Members);
         failedRefresh.Update();
         failedRefresh.Changes.Should().ContainKey(Original.Id);
-        failedRefresh.TakeAnnouncements().Should().Be(0);
 
         var equalRefresh = new CollectionProfile(path, _ => Task.FromResult(Changed));
         equalRefresh.Update();
         equalRefresh.Changes.Should().ContainKey(Original.Id);
-        equalRefresh.TakeAnnouncements().Should().Be(0);
 
         var reverted = new CollectionProfile(path, _ => Task.FromResult(Original));
         reverted.Update();
         reverted.Changes.Should().BeEmpty();
         reverted.Get(Original.Id).Members.Should().Equal(Original.Members);
-        reverted.TakeAnnouncements().Should().Be(0);
     }
 
     [TestMethod]
@@ -562,7 +549,7 @@ public sealed class CollectionProfileTests
         var restarted = new CollectionProfile(path, _ => Task.FromResult(latest));
         restarted.Changes.Should().BeEmpty();
         restarted.Update();
-        restarted.TakeAnnouncements().Should().Be(0);
+        restarted.Changes.Should().BeEmpty();
     }
 
     [TestMethod]
@@ -601,7 +588,7 @@ public sealed class CollectionProfileTests
         var restarted = new CollectionProfile(path, id => Task.FromResult(id == Original.Id ? firstLatest : secondLatest));
         restarted.Changes.Should().BeEmpty();
         restarted.Update();
-        restarted.TakeAnnouncements().Should().Be(0);
+        restarted.Changes.Should().BeEmpty();
     }
 
     [TestMethod]
@@ -627,7 +614,7 @@ public sealed class CollectionProfileTests
     [TestMethod]
     public void MalformedReviewedSnapshotFailsClosedWithoutRewritingProfile()
     {
-        const string saved = "[{\"Id\":101,\"Title\":\"Current\",\"Members\":[{\"Id\":1,\"Title\":\"Mod 1\",\"IsCollection\":false,\"Available\":true}],\"Reviewed\":{\"Title\":null,\"Members\":[]}}]";
+        const string saved = "<Collections><Collection id=\"101\"><Title>Current</Title><Members /><Reviewed><Members /></Reviewed></Collection></Collections>";
         File.WriteAllText(path, saved);
 
         var profile = new CollectionProfile(path);
@@ -650,8 +637,9 @@ public sealed class CollectionProfileTests
         new CollectionProfile(path).IgnoredMods.Should().NotContain(9001);
     }
 
-    private void SaveCollections(params ulong[] ids) => File.WriteAllText(path, JsonSerializer.Serialize(
-        ids.Select(id => new { Id = id, Title = $"Collection {id}", Members = Array.Empty<WorkshopMember>() })));
+    private void SaveCollections(params ulong[] ids) => new XElement("Collections", ids.Select(id =>
+        new XElement("Collection", new XAttribute("id", id), new XElement("Title", $"Collection {id}"),
+            new XElement("Members")))).Save(path);
 
     private static WorkshopCollection Snapshot(ulong id, string title, int memberCount = 0) => new(id, title,
         Enumerable.Range(0, memberCount).Select(index => Mod(id * 100000 + (ulong)index + 1)).ToArray());

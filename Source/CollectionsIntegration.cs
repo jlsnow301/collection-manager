@@ -33,7 +33,28 @@ internal static class CollectionsIntegration
         RefreshInstalledMods();
     }
 
-    internal static CollectionProfile Profile => profile ??= new CollectionProfile(Path.Combine(GenFilePaths.ConfigFolderPath, "Collections.json"));
+    internal static CollectionProfile Profile => profile ??= LoadProfile();
+
+    private static CollectionProfile LoadProfile()
+    {
+        var directory = GenFilePaths.ConfigFolderPath;
+        var current = new CollectionProfile(Path.Combine(directory, "Collections.xml"));
+        if (ModLister.GetActiveModWithIdentifier("Garethp.ModlistConfigurator", ignorePostfix: true) == null)
+            return current;
+
+        try
+        {
+            current.FollowPreset(CollectionPreset.Read(Path.Combine(directory, CollectionPreset.FileName)));
+        }
+        catch (FileNotFoundException)
+        {
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            Log.Warning($"Collection Manager could not import {CollectionPreset.FileName}: {error.Message}");
+        }
+        return current;
+    }
 
     internal static ModMetaData Installed(ulong id) => installed.GetValueOrDefault(id);
 
@@ -265,8 +286,6 @@ internal static class CollectionsIntegration
             var current = Profile;
             current.Update();
             DispatchQueuedSubscription();
-            if (current.TakeAnnouncements() != 0)
-                TitleScreenNotifications.QueueChangeNotification();
         }
     }
 

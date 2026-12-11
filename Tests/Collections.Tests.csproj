@@ -11,6 +11,8 @@
     <PackageReference Include="FluentAssertions" Version="7.0.0" />
     <Compile Include="../Source/Addons/AddonsListFilter.cs" Link="AddonsListFilter.cs" />
     <Compile Include="../Source/Collections/CollectionProfile.cs" Link="CollectionProfile.cs" />
+    <Compile Include="../Source/Collections/CollectionProfileStore.cs" Link="CollectionProfileStore.cs" />
+    <Compile Include="../Source/Collections/CollectionPreset.cs" Link="CollectionPreset.cs" />
     <Compile Include="../Source/Collections/CollectionProvenance.cs" Link="CollectionProvenance.cs" />
     <Compile Include="../Source/Collections/CollectionModFilters.cs" Link="CollectionModFilters.cs" />
     <Compile Include="../Source/Collections/CollectionSubscriptionSelection.cs" Link="CollectionSubscriptionSelection.cs" />

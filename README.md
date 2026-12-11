@@ -10,6 +10,20 @@ Queued requests run from the title screen only and pause while a save is loaded.
 
 Hover a nested Workshop collection suggestion to see which collection suggested it. Attribution identifies the source; it is not an endorsement.
 
-When a followed collection changes, a **!** appears next to **Mods** on the title screen. Click it to open **Collection Changes**. In **Options → Mod settings → Collections**, you can switch to a top-left notice or turn notifications off. You can still review changes from the Mods screen.
+When a followed collection changes, a **!** appears next to **Mods** on the title screen. Click it to open **Collection Changes**, or review changes from the Mods screen.
+
+## Auto Mod Config presets
+
+For a modpack, enable Auto Mod Config and Collection Manager. In your enabled Auto Mod Config preset mod, add `Settings/Mod_shadowh4nd.collections_CollectionPreset.xml` next to your other settings files. The preset mod still needs its usual `ModlistPresetDef` under `Defs/`.
+
+```xml
+<CollectionPreset>
+  <collectionIds>1234567890 2345678901</collectionIds>
+</CollectionPreset>
+```
+
+Use the numeric IDs from your Steam collection URLs, separated by whitespace. Ship one collection preset file per modpack and bump the preset's `version` when changing the IDs. Keep `collectionIds` as one text field so Auto Mod Config can update it.
+
+Collection Manager follows missing collections without subscribing to or enabling their mods. Removing an ID from the preset does not unfollow it, and an unfollow done by the player is respected on later launches. Players can still follow collections manually without Auto Mod Config. Existing follows, review history, and ignored mods migrate to XML on first load; the old files are left untouched as backups.
 
 See [local build and installation](scripts/README.md).

@@ -4,8 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Threading.Tasks;
+using static Collections.CollectionProfileStore;
 
 namespace Collections;
 
@@ -94,20 +94,6 @@ internal readonly record struct CollectionListEntry(ulong Id, string Title, Work
 
 internal sealed class CollectionProfile
 {
-    private sealed record SavedSnapshot(string Title, WorkshopMember[] Members);
-
-    private sealed record SavedCollection(ulong Id, string Title, WorkshopMember[] Members,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unfollowed = false,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SavedSnapshot Reviewed = null)
-    {
-        internal WorkshopCollection Snapshot() => new(Id, Title, Members);
-
-        internal WorkshopCollection ReviewedSnapshot() => new(Id, Reviewed.Title, Reviewed.Members);
-    }
-
-    private sealed record IgnoredSource(ulong Id, string Title);
-    private sealed record SavedIgnored(HashSet<ulong> Ids, Dictionary<ulong, IgnoredSource> Sources);
-
     private sealed class Lookup(bool follow)
     {
         internal readonly bool Follow = follow;
@@ -137,7 +123,6 @@ internal sealed class CollectionProfile
     private readonly Dictionary<ulong, string> errors = new();
     private readonly Dictionary<ulong, CollectionChange> changes = new();
     private Dictionary<ulong, WorkshopCollection> reviewed = new();
-    private readonly HashSet<ulong> pendingAnnouncements = new();
     private readonly HashSet<ReviewDelta> ignoredChanges = new();
     internal int ReviewVersion { get; private set; }
     internal long IgnoreVersion { get; private set; }
@@ -147,16 +132,11 @@ internal sealed class CollectionProfile
     internal CollectionProfile(string path, Func<ulong, Task<WorkshopCollection>> fetch = null)
     {
         this.path = path;
-        ignoredPath = Path.ChangeExtension(path, ".ignored.json");
+        ignoredPath = Path.ChangeExtension(path, ".ignored.xml");
         this.fetch = fetch;
         try
         {
-            using var file = File.OpenRead(path);
-            var saved = JsonSerializer.Deserialize<SavedCollection[]>(file) ?? throw new JsonException();
-            if (saved.Any(entry => entry == null || entry.Id == 0 || !ValidSnapshot(entry.Title, entry.Members) ||
-                entry.Reviewed is { } baseline && !ValidSnapshot(baseline.Title, baseline.Members)) ||
-                saved.Select(entry => entry.Id).Distinct().Count() != saved.Length)
-                throw new JsonException();
+            var saved = ReadCollections(path);
 
             collections = saved.Where(entry => !entry.Unfollowed).Select(entry => entry.Snapshot()).ToArray();
             unfollowed = saved.Where(entry => entry.Unfollowed).Select(entry => entry.Snapshot()).ToArray();
@@ -176,39 +156,24 @@ internal sealed class CollectionProfile
         catch (FileNotFoundException)
         {
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception) when (IsReadFailure(exception))
         {
-            LoadError = "Could not read saved Collections. Check the profile’s Config/Collections.json and restart.";
+            LoadError = "Could not read followed collections. Check Config/Collections.xml or its legacy backup and restart.";
         }
 
         try
         {
-            using var file = File.OpenRead(ignoredPath);
-            using var document = JsonDocument.Parse(file);
-            if (document.RootElement.ValueKind == JsonValueKind.Array)
-                ignored.UnionWith(document.RootElement.Deserialize<HashSet<ulong>>() ?? throw new JsonException());
-            else if (document.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                var saved = document.RootElement.Deserialize<SavedIgnored>() ?? throw new JsonException();
-                if (saved.Ids == null || saved.Sources == null || saved.Ids.Contains(0) ||
-                    saved.Sources.Any(entry => !saved.Ids.Contains(entry.Key) || entry.Value == null ||
-                        entry.Value.Id == 0 || entry.Value.Title == null))
-                    throw new JsonException();
-
-                ignored.UnionWith(saved.Ids);
-
-                foreach (var source in saved.Sources)
-                    ignoredSources.Add(source.Key, source.Value);
-            }
-            else
-                throw new JsonException();
+            var saved = ReadIgnored(ignoredPath);
+            ignored.UnionWith(saved.Ids);
+            foreach (var source in saved.Sources)
+                ignoredSources.Add(source.Key, source.Value);
         }
         catch (FileNotFoundException)
         {
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception) when (IsReadFailure(exception))
         {
-            IgnoreLoadError = "Could not read ignored mods. Check Config/Collections.ignored.json and restart.";
+            IgnoreLoadError = "Could not read ignored mods. Check Config/Collections.ignored.xml or its legacy backup and restart.";
         }
 
         foreach (var collection in collections)
@@ -249,7 +214,7 @@ internal sealed class CollectionProfile
 
         try
         {
-            SaveFile(ignoredPath, new SavedIgnored(ignored, ignoredSources));
+            SaveIgnored(ignoredPath, ignored, ignoredSources);
             IgnoreVersion++;
             ReviewVersion++;
 
@@ -353,7 +318,6 @@ internal sealed class CollectionProfile
         foreach (var id in baselines.Keys)
         {
             changes.Remove(id);
-            pendingAnnouncements.Remove(id);
             ignoredChanges.RemoveWhere(delta => delta.CollectionId == id);
         }
 
@@ -446,6 +410,13 @@ internal sealed class CollectionProfile
     {
         if (Get(id) != null)
             Start(id, follow: false);
+    }
+
+    internal void FollowPreset(IEnumerable<ulong> ids)
+    {
+        foreach (var id in ids)
+            if (GetUnfollowed(id) == null)
+                Follow(id);
     }
 
     internal void Follow(ulong id)
@@ -658,15 +629,9 @@ internal sealed class CollectionProfile
                         (result.Change == null || !result.Change.Mods.Contains(delta.Change)));
 
                 if (result.Change == null)
-                {
                     changes.Remove(result.Id);
-                    pendingAnnouncements.Remove(result.Id);
-                }
                 else
-                {
                     changes[result.Id] = result.Change;
-                    pendingAnnouncements.Add(result.Id);
-                }
 
                 errors.Remove(result.Id);
             }
@@ -706,17 +671,6 @@ internal sealed class CollectionProfile
         }
     }
 
-    internal int TakeAnnouncements()
-    {
-        if (requests.Count != 0)
-            return 0;
-
-        var count = pendingAnnouncements.Count;
-        pendingAnnouncements.Clear();
-
-        return count;
-    }
-
     internal bool Unfollow(ulong id)
     {
         if (Get(id) is not { } collection)
@@ -729,7 +683,6 @@ internal sealed class CollectionProfile
                 lookup.DiscardResult = true;
 
             changes.Remove(id);
-            pendingAnnouncements.Remove(id);
             ignoredChanges.RemoveWhere(delta => delta.CollectionId == id);
             errors.Remove(id);
 
@@ -749,7 +702,7 @@ internal sealed class CollectionProfile
         nextUnfollowed ??= unfollowed;
         var nextReviewed = next.ToDictionary(entry => entry.Id, entry =>
             baselineOverrides?.GetValueOrDefault(entry.Id) ?? reviewed.GetValueOrDefault(entry.Id) ?? entry);
-        SaveFile(path, next.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members,
+        SaveCollections(path, next.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members,
                 Reviewed: SameSnapshot(nextReviewed[entry.Id], entry) ? null
                     : new(nextReviewed[entry.Id].Title, nextReviewed[entry.Id].Members)))
             .Concat(nextUnfollowed.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members, Unfollowed: true))));
@@ -770,17 +723,6 @@ internal sealed class CollectionProfile
         ReviewVersion++;
     }
 
-    private static bool ValidSnapshot(string title, WorkshopMember[] members) => title != null && members != null &&
-        members.All(member => member?.Title != null && member.Id != 0);
-
     private static bool SameSnapshot(WorkshopCollection left, WorkshopCollection right) => left.Id == right.Id &&
         left.Title == right.Title && left.Members.AsSpan().SequenceEqual(right.Members);
-
-    private static void SaveFile<T>(string path, T next)
-    {
-        var temporary = path + ".tmp";
-        using (var file = File.Create(temporary))
-            JsonSerializer.Serialize(file, next);
-        File.Move(temporary, path, overwrite: true);
-    }
 }
