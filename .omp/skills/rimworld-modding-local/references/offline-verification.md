@@ -1,5 +1,10 @@
 # Offline verification
 
+## Windows verification tools
+
+- List the release assets before downloading a tool. Match the Windows architecture and the actual archive extension. If `unzip` is unavailable, extract ZIP files with Python’s `zipfile`.
+- If AWK rejects a pattern that matches Windows paths, use Python’s `re` with a raw string to avoid shell and AWK escaping conflicts.
+
 ## Isolated builds
 
 - When an out-of-tree project compiles `Source/**/*.cs`, exclude `Source/obj` and `Source/bin` so generated attributes aren’t compiled twice.
