@@ -439,10 +439,10 @@ internal sealed class CollectionProfile
         try
         {
             if (archived != null)
-                Save([..collections, archived], unfollowed.Where(entry => entry.Id != id).ToArray());
+                Save([.. collections, archived], unfollowed.Where(entry => entry.Id != id).ToArray());
             else
             {
-                Save([..collections, previews[preview]]);
+                Save([.. collections, previews[preview]]);
                 previewMemberCount -= previews[preview].Members.Length;
                 previews.RemoveAt(preview);
             }
@@ -678,7 +678,7 @@ internal sealed class CollectionProfile
 
         try
         {
-            Save(collections.Where(entry => entry.Id != id).ToArray(), [..unfollowed, collection]);
+            Save(collections.Where(entry => entry.Id != id).ToArray(), [.. unfollowed, collection]);
             if (requests.TryGetValue(id, out var lookup))
                 lookup.DiscardResult = true;
 

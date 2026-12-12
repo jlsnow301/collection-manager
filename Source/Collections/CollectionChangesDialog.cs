@@ -477,7 +477,8 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         var names = string.Join("\n", chosen.Select(mod => $"• {mod.Mod.Title}"));
         Find.WindowStack.Add(new Dialog_MessageBox($"Unsubscribe from these Workshop mods?\n\n{names}\n\nRequests run only on the title screen and pause while a save is loaded.",
             "Unsubscribe", () => Apply(profile.ReviewMods(scope).Where(mod => mod.Subscription == false && mod.Deltas.Any(confirmed.Contains)), false),
-            "Cancel", buttonADestructive: true) { closeOnAccept = false });
+            "Cancel", buttonADestructive: true)
+        { closeOnAccept = false });
     }
 
     private void Apply(IEnumerable<ReviewMod> mods, bool subscribe)

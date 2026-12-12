@@ -1,0 +1,48 @@
+name: CI Suite
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &setup-dotnet
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: |
+          dotnet restore Source/Collections.csproj
+          dotnet restore Tests/Collections.Tests.csproj
+
+      - name: Format
+        run: |
+          dotnet format whitespace Source/Collections.csproj --no-restore --verify-no-changes
+          dotnet format whitespace Tests/Collections.Tests.csproj --no-restore --verify-no-changes
+
+  lint:
+    name: Linter
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *setup-dotnet
+      - run: dotnet build Source/Collections.csproj --configuration Release -warnaserror
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *setup-dotnet
+      - run: dotnet test Tests/Collections.Tests.csproj --configuration Release

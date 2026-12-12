@@ -18,4 +18,8 @@ The first preset test compile found that the Workshop response error handler sti
 
 A malformed XML snapshot escaped the read filter: `InvalidDataException` is not an `IOException`. The player-state and preset import filters now handle it explicitly.
 
+The first CI Format check found four existing whitespace violations in the collection profile and change dialog. The formatter baseline now includes those corrections.
+
+The local actionlint download succeeded, but this Windows shell has no `unzip` command. Use Python’s `zipfile` to extract the release archive.
+
 Reusable verification guidance lives in the [local RimWorld modding skill](.omp/skills/rimworld-modding-local/SKILL.md#references).
