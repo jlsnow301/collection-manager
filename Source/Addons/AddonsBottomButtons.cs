@@ -43,7 +43,7 @@ internal static class AddonsBottomButtons
 
     private static void ConfirmUnsubscribe(Page_ModsConfig page, IEnumerable<ModMetaData> eligible)
     {
-        var targets = new List<(ModMetaData Mod, ulong Id, string Name)>();
+        var targets = new List<(ModMetaData Mod, ulong Id)>();
         var ids = new HashSet<ulong>();
 
         foreach (var mod in eligible)
@@ -51,9 +51,9 @@ internal static class AddonsBottomButtons
             if (!mod.OnSteamWorkshop)
                 continue;
 
-            var id = (ulong)mod.GetPublishedFileId();
+            var id = CollectionsIntegration.PublishedFileId(mod);
             if (id != 0 && ids.Add(id))
-                targets.Add((mod, id, mod.Name));
+                targets.Add((mod, id));
         }
 
         if (targets.Count == 0)
@@ -63,7 +63,7 @@ internal static class AddonsBottomButtons
             return;
         }
 
-        var names = targets.Select(target => target.Name).ToLineList();
+        var names = targets.Select(target => CollectionProvenance.ItemLabel(target.Mod.Name, target.Id)).ToLineList();
         Find.WindowStack.Add(Dialog_MessageBox.CreateConfirmation(
             $"{"ConfirmUnsubscribeFromMultiple".Translate(names)}\n\nRequests run only on the title screen and pause while a save is loaded.", () =>
             {

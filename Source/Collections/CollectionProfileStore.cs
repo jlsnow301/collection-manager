@@ -19,9 +19,6 @@ internal static class CollectionProfileStore
         internal WorkshopCollection ReviewedSnapshot() => new(Id, Reviewed.Title, Reviewed.Members);
     }
 
-    internal sealed record IgnoredSource(ulong Id, string Title);
-    internal sealed record SavedIgnored(HashSet<ulong> Ids, Dictionary<ulong, IgnoredSource> Sources);
-
     internal static SavedCollection[] ReadCollections(string path) => ReadOrMigrate(path,
         xml => Root(xml, "Collections").Elements("Collection").Select(ReadCollection).ToArray(),
         json => JsonSerializer.Deserialize<SavedCollection[]>(json),
@@ -30,28 +27,23 @@ internal static class CollectionProfileStore
             saved.Select(entry => entry.Id).Distinct().Count() == saved.Length,
         SaveCollections);
 
-    internal static SavedIgnored ReadIgnored(string path) => ReadOrMigrate(path, xml =>
+    internal static HashSet<ulong> ReadIgnored(string path) => ReadOrMigrate(path, xml =>
     {
         var ids = new HashSet<ulong>();
-        var sources = new Dictionary<ulong, IgnoredSource>();
         foreach (var item in Root(xml, "IgnoredMods").Elements("Mod"))
-        {
-            var id = RequiredId(item);
-            if (!ids.Add(id))
+            if (!ids.Add(RequiredId(item)))
                 throw new InvalidDataException("Duplicate ignored Workshop mod ID.");
-            if (item.Element("Source") is { } source)
-                sources.Add(id, new(RequiredId(source), (string)source.Element("Title")));
-        }
-        return new SavedIgnored(ids, sources);
+
+        return ids;
     }, json =>
     {
         using var document = JsonDocument.Parse(json);
-        return document.RootElement.ValueKind == JsonValueKind.Array
-            ? new(document.RootElement.Deserialize<HashSet<ulong>>(), new())
-            : document.RootElement.Deserialize<SavedIgnored>();
-    }, saved => saved?.Ids != null && saved.Sources != null && !saved.Ids.Contains(0) &&
-        saved.Sources.All(entry => saved.Ids.Contains(entry.Key) && entry.Value is { Id: > 0, Title: not null }),
-        (file, saved) => SaveIgnored(file, saved.Ids, saved.Sources));
+        var root = document.RootElement;
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("Ids", out var ids))
+            root = ids;
+
+        return root.Deserialize<HashSet<ulong>>();
+    }, ids => ids != null && !ids.Contains(0), SaveIgnored);
 
     internal static void SaveCollections(string path, IEnumerable<SavedCollection> entries) =>
         Save(path, new XElement("Collections", entries.Select(entry => new XElement("Collection",
@@ -60,10 +52,8 @@ internal static class CollectionProfileStore
             entry.Reviewed == null ? null : new XElement("Reviewed", new XElement("Title", entry.Reviewed.Title),
                 WriteMembers(entry.Reviewed.Members))))));
 
-    internal static void SaveIgnored(string path, HashSet<ulong> ids, Dictionary<ulong, IgnoredSource> sources) =>
-        Save(path, new XElement("IgnoredMods", ids.Select(id => new XElement("Mod", new XAttribute("id", id),
-            sources.TryGetValue(id, out var source)
-                ? new XElement("Source", new XAttribute("id", source.Id), new XElement("Title", source.Title)) : null))));
+    internal static void SaveIgnored(string path, HashSet<ulong> ids) =>
+        Save(path, new XElement("IgnoredMods", ids.Select(id => new XElement("Mod", new XAttribute("id", id)))));
 
     internal static bool IsReadFailure(Exception error) =>
         error is IOException or InvalidDataException or UnauthorizedAccessException or XmlException or JsonException or

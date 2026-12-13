@@ -72,6 +72,21 @@ public sealed class CollectionSubscriptionSelectionTests
         selection.SelectedIds().Should().HaveCount(299).And.NotContain(300UL);
     }
 
+    [TestMethod]
+    public void HiddenCountExcludesUnavailableAndDeselectedItems()
+    {
+        var selection = new CollectionSubscriptionSelection();
+        Refresh(selection, Members, id => id == 3, id => id != 6);
+        WorkshopMember[] shown = [Members[0], Members[2], Members[4]];
+
+        selection.CountHidden(shown).Should().Be(1);
+        selection.SetSelected(2, false);
+        selection.CountHidden(shown).Should().Be(0);
+        selection.SetAll(false);
+        selection.SetSelected(2, true);
+        selection.CountHidden(shown).Should().Be(1);
+    }
+
     private static void Refresh(CollectionSubscriptionSelection selection, WorkshopMember[] members,
         Func<ulong, bool> isIgnored, Func<ulong, bool> canSubscribe)
     {

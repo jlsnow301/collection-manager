@@ -29,6 +29,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
     private bool canReadSteamState;
     private bool steamOnline;
     private bool filterDirty = true;
+    private int? hiddenSelected;
 
     internal bool HasCollection => collection != null;
     internal int UnavailableCount { get; private set; }
@@ -107,6 +108,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
             CollectionModFilters.Apply(collection.Members, filteredMods, nestedCollections, filter,
                 static id => CollectionsIntegration.Installed(id) != null, isIgnored, query);
             filterDirty = false;
+            hiddenSelected = null;
         }
 
         var nestedId = DrawMembers(new Rect(rect.x, y, rect.width, listHeight), allowSubscription);
@@ -217,9 +219,13 @@ internal sealed class CollectionPane(CollectionProfile profile)
         if (profile.IgnoreLoadError == null)
         {
             actionX -= 74;
-            if (Widgets.ButtonText(new Rect(actionX, y + 8, 74, 26), ignored ? "Unignore" : "Ignore"))
+            var ignoreButton = new Rect(actionX, y + 8, 74, 26);
+            TooltipHandler.TipRegion(ignoreButton, ignored
+                ? "Show this mod’s changes again across all followed collections."
+                : "Hide this mod’s changes across all followed collections. Steam subscriptions are unchanged.");
+            if (Widgets.ButtonText(ignoreButton, ignored ? "Unignore" : "Ignore"))
             {
-                var saved = profile.SetIgnored(member.Id, !ignored, collection);
+                var saved = profile.SetIgnored(member.Id, !ignored);
                 ignoreError = saved ? null : "Could not save ignored mods.";
                 RefreshModStates();
             }
@@ -229,31 +235,44 @@ internal sealed class CollectionPane(CollectionProfile profile)
         {
             var selected = subscriptions.IsSelected(member.Id);
             Widgets.Checkbox(0, y + 7, ref selected, size: 18);
-            subscriptions.SetSelected(member.Id, selected);
+            if (selected != subscriptions.IsSelected(member.Id))
+            {
+                subscriptions.SetSelected(member.Id, selected);
+                hiddenSelected = null;
+            }
         }
 
         var title = new Rect(23, y, actionX - 27, 23);
-        Widgets.Label(title, member.Title.Truncate(title.width));
+        var titleText = CollectionProvenance.InlineText(member.Title);
+        Widgets.Label(title, titleText.Truncate(title.width));
         CollectionWidgets.DrawStatus(new Rect(title.x, y + 21, title.width, 21), status,
             installed?.Active == true && !ignored && member.Available ? new Color(0.64f, 0.85f, 0.66f) : null);
         var error = ignored ? null : CollectionsIntegration.SubscriptionError(member.Id);
-        TooltipHandler.TipRegion(new Rect(title.x, y, title.width, RowHeight), error == null ? member.Title : $"{member.Title}\n{error}");
+        TooltipHandler.TipRegion(new Rect(title.x, y, title.width, RowHeight), error == null ? titleText : $"{titleText}\n{error}");
     }
 
     private void DrawSubscriptionControls(Rect rect)
     {
         if (Widgets.ButtonText(new Rect(rect.x, rect.y, 72, 26), "Select all", active: subscriptions.SelectedCount != subscriptions.EligibleCount))
+        {
             subscriptions.SetAll(true);
+            hiddenSelected = null;
+        }
 
         if (Widgets.ButtonText(new Rect(rect.x + 76, rect.y, 52, 26), "Clear", active: subscriptions.SelectedCount > 0))
+        {
             subscriptions.SetAll(false);
+            hiddenSelected = null;
+        }
 
         var button = rect.height > 28 ? new Rect(rect.x, rect.y + 30, rect.width, 26)
             : new Rect(rect.x + 132, rect.y, rect.width - 132, 26);
         var queued = CollectionsIntegration.QueuedSubscriptionCount;
         var label = queued != 0 ? steamOnline ? $"Queued: {queued}" : $"Paused: {queued} queued"
             : !steamOnline ? "Steam offline" : subscriptions.SelectedCount == 0 ? "Subscribe"
-            : subscriptions.SelectedCount == subscriptions.EligibleCount ? "Subscribe to all" : $"Subscribe to {subscriptions.SelectedCount}";
+            : (hiddenSelected ??= subscriptions.CountHidden(filteredMods)) is > 0 and var hidden
+                ? $"Subscribe to {subscriptions.SelectedCount} ({hidden} hidden)"
+                : $"Subscribe to {subscriptions.SelectedCount}";
         if (CollectionWidgets.ActionButton(button, label, queued == 0 && steamOnline && subscriptions.SelectedCount > 0))
             CollectionsIntegration.QueueSubscriptions(subscriptions.SelectedIds());
 
@@ -306,6 +325,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
             return;
 
         subscriptions.ClearEligibility();
+        hiddenSelected = null;
         var total = 0;
         var subscribed = 0;
 

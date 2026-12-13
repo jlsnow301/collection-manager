@@ -5,8 +5,7 @@ namespace Collections;
 
 internal sealed class AddonsListFilter
 {
-    private HashSet<ulong> memberIds = new();
-    private HashSet<ulong> nextMemberIds = new();
+    private readonly HashSet<ulong> memberIds = new();
 
     internal ulong? Id { get; private set; }
     internal string Label { get; private set; } = "All";
@@ -14,7 +13,7 @@ internal sealed class AddonsListFilter
 
     internal void Update(ulong? id, IReadOnlyList<WorkshopCollection> followed)
     {
-        nextMemberIds.Clear();
+        memberIds.Clear();
         Id = id == 0 ? 0 : null;
         Label = id == 0 ? "Mine" : "All";
         if (id != null)
@@ -26,7 +25,7 @@ internal sealed class AddonsListFilter
 
                 foreach (var member in collection.Members)
                     if (!member.IsCollection)
-                        nextMemberIds.Add(member.Id);
+                        memberIds.Add(member.Id);
 
                 if (id != 0)
                 {
@@ -37,8 +36,6 @@ internal sealed class AddonsListFilter
             }
         }
 
-        (memberIds, nextMemberIds) = (nextMemberIds, memberIds);
-        nextMemberIds.Clear();
         SnapshotVersion++;
     }
 
@@ -53,38 +50,52 @@ internal sealed class AddonsListFilter
 internal sealed class AddonsListProjectionCache<T> where T : class
 {
     private T[] sourceSnapshot = Array.Empty<T>();
-    private T[] nativeOrderSnapshot = Array.Empty<T>();
     private int sourceCount;
-    private int nativeOrderCount;
-    private ulong? filterId;
     private long filterSnapshotVersion;
     private long installedVersion;
-    private string search = "";
     private bool initialized;
 
-    internal bool Update(AddonsListFilter filter, IReadOnlyList<T> source, IReadOnlyList<T> nativeOrder,
-        List<T> visible, long currentInstalledVersion, string currentSearch, Func<T, ulong> publishedFileId)
+    internal AddonsListFilter Filter { get; } = new();
+    internal List<T> Visible { get; } = new();
+
+    internal void Update(IReadOnlyList<T> source, long currentInstalledVersion, Func<T, ulong> publishedFileId)
     {
-        if (initialized && filterId == filter.Id && filterSnapshotVersion == filter.SnapshotVersion
-            && installedVersion == currentInstalledVersion && string.Equals(search, currentSearch, System.StringComparison.Ordinal)
-            && Matches(source, sourceSnapshot, sourceCount) && Matches(nativeOrder, nativeOrderSnapshot, nativeOrderCount))
-            return false;
+        if (Filter.Id == null)
+        {
+            if (initialized)
+            {
+                Array.Clear(sourceSnapshot, 0, sourceCount);
+                sourceCount = 0;
+                Visible.Clear();
+                initialized = false;
+            }
 
-        Capture(source, ref sourceSnapshot, out sourceCount);
-        Capture(nativeOrder, ref nativeOrderSnapshot, out nativeOrderCount);
-        filterId = filter.Id;
-        filterSnapshotVersion = filter.SnapshotVersion;
+            return;
+        }
+
+        if (initialized && filterSnapshotVersion == Filter.SnapshotVersion
+            && installedVersion == currentInstalledVersion && Matches(source, sourceSnapshot, sourceCount))
+            return;
+
+        var count = source.Count;
+        if (sourceSnapshot.Length < count)
+            Array.Resize(ref sourceSnapshot, Math.Max(count, sourceSnapshot.Length * 2));
+        else if (count < sourceCount)
+            Array.Clear(sourceSnapshot, count, sourceCount - count);
+
+        Visible.Clear();
+        for (var index = 0; index < count; index++)
+        {
+            var item = source[index];
+            sourceSnapshot[index] = item;
+            if (Filter.Includes(publishedFileId(item)))
+                Visible.Add(item);
+        }
+
+        sourceCount = count;
+        filterSnapshotVersion = Filter.SnapshotVersion;
         installedVersion = currentInstalledVersion;
-        search = currentSearch;
         initialized = true;
-
-        visible.Clear();
-
-        foreach (var item in source)
-            if (filter.Includes(publishedFileId(item)))
-                visible.Add(item);
-
-        return true;
     }
 
     private static bool Matches(IReadOnlyList<T> source, T[] snapshot, int count)
@@ -97,15 +108,5 @@ internal sealed class AddonsListProjectionCache<T> where T : class
                 return false;
 
         return true;
-    }
-
-    private static void Capture(IReadOnlyList<T> source, ref T[] snapshot, out int count)
-    {
-        count = source.Count;
-        if (snapshot.Length < count)
-            Array.Resize(ref snapshot, Math.Max(count, snapshot.Length * 2));
-
-        for (var index = 0; index < count; index++)
-            snapshot[index] = source[index];
     }
 }

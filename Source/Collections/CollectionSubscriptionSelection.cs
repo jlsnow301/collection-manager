@@ -15,6 +15,18 @@ internal sealed class CollectionSubscriptionSelection
 
     internal bool IsSelected(ulong id) => selectByDefault != exceptions.Contains(id);
 
+    internal int CountHidden(IReadOnlyList<WorkshopMember> shown)
+    {
+        var hidden = SelectedCount;
+        for (var i = 0; hidden > 0 && i < shown.Count; i++)
+        {
+            var id = shown[i].Id;
+            if (IsEligible(id) && IsSelected(id))
+                hidden--;
+        }
+        return hidden;
+    }
+
     internal void ClearEligibility()
     {
         eligible.Clear();

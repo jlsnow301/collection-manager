@@ -12,6 +12,10 @@ Hover a nested Workshop collection suggestion to see which collection suggested 
 
 When a followed collection changes, a **!** appears next to **Mods** on the title screen. Click it to open **Collection Changes**, or review changes from the Mods screen.
 
+**Collection Changes** won’t unsubscribe from enabled mods. To remove one deliberately, manage it from **Addons**. Bulk subscribe shows how many selected items are hidden by search or filters.
+
+Using **Ignore** in a collection’s details hides that mod’s changes in **Collection Changes** for every collection you follow. Use **Manage ignored mods** to unignore it. This does not change your Steam subscriptions or stop Steam from updating subscribed mods.
+
 ## Auto Mod Config presets
 
 For a modpack, enable Auto Mod Config and Collection Manager. In your enabled Auto Mod Config preset mod, add `Settings/Mod_shadowh4nd.collections_CollectionPreset.xml` next to your other settings files. The preset mod still needs its usual `ModlistPresetDef` under `Defs/`.

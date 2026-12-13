@@ -108,6 +108,53 @@ public sealed class WorkshopCollectionsTests
         collection.Members[^1].Id.Should().Be(1204UL);
     }
 
+    [TestMethod]
+    public async Task OversizedCollectionIsRejectedBeforeFetchingItemDetails()
+    {
+        using var handler = new ManyDetailsReplyHandler(20_001);
+        using var client = new HttpClient(handler);
+
+        var error = await Assert.ThrowsExceptionAsync<InvalidDataException>(() => WorkshopCollections.Fetch(101, _ => { }, client));
+        error.Message.Should().StartWith("Steam collection exceeds");
+        handler.DetailBatchSizes.Should().BeEmpty();
+    }
+
+    [DataRow(true)]
+    [DataRow(false)]
+    [TestMethod]
+    public async Task OversizedWorkshopResponseIsRejectedWithOrWithoutContentLength(bool hasContentLength)
+    {
+        using var handler = new OversizedReplyHandler(hasContentLength);
+        using var client = new HttpClient(handler);
+
+        var error = await Assert.ThrowsExceptionAsync<InvalidDataException>(() => WorkshopCollections.Fetch(101, _ => { }, client));
+        error.Message.Should().Be("Steam returned too much Workshop data.");
+    }
+
+    [TestMethod]
+    public void ConfirmationLabelKeepsWorkshopIdentityOnASinglePlainTextLine()
+    {
+        CollectionProvenance.ItemLabel("First\r\n<b>Second\u202E", 101).Should().Be("First b Second (Workshop 101)");
+        CollectionProvenance.ItemLabel("\r\n\u202E", 202).Should().Be("Workshop item 202");
+    }
+
+    private sealed class OversizedReplyHandler(bool hasContentLength) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            const int size = 8 * 1024 * 1024 + 1;
+            HttpContent content = hasContentLength ? new ByteArrayContent([]) : new StreamContent(new LengthlessBody(new byte[size]));
+            if (hasContentLength)
+                content.Headers.ContentLength = size;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
+    }
+
+    private sealed class LengthlessBody(byte[] body) : MemoryStream(body)
+    {
+        public override bool CanSeek => false;
+    }
+
     private sealed class ManyDetailsReplyHandler(int memberCount) : HttpMessageHandler
     {
         internal readonly List<int> DetailBatchSizes = new();

@@ -18,6 +18,8 @@ internal static class WorkshopCollections
     private const string Api = "https://api.steampowered.com/ISteamRemoteStorage/";
     private const int RimWorldApp = 294100;
     private const int DetailBatchSize = 100;
+    private const int MaxCollectionMembers = 20000;
+    private const int MaxResponseBytes = 8 * 1024 * 1024;
     private const int DetailBatchTimeoutSeconds = 20;
     private const int MaxDetailTimeoutSeconds = 120;
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false })
@@ -75,12 +77,17 @@ internal static class WorkshopCollections
 
         var children = new List<(ulong Id, int Order, bool IsCollection)>();
         if (root.TryGetProperty("children", out var rows))
+        {
+            if (rows.GetArrayLength() > MaxCollectionMembers)
+                throw new InvalidDataException($"Steam collection exceeds {MaxCollectionMembers:N0} items.");
+
             foreach (var row in rows.EnumerateArray())
             {
                 var child = ReadId(row);
                 if (child != id)
                     children.Add((child, row.GetProperty("sortorder").GetInt32(), row.GetProperty("filetype").GetInt32() == 2));
             }
+        }
 
         var ordered = children.OrderBy(child => child.Order).DistinctBy(child => child.Id).ToArray();
         var batchCount = (ordered.Length + 1 + DetailBatchSize - 1) / DetailBatchSize;
@@ -125,11 +132,24 @@ internal static class WorkshopCollections
 
     private static async Task<JsonDocument> Post(HttpClient client, string method, string count, ulong[] ids, CancellationToken token)
     {
-        using var form = new FormUrlEncodedContent(ids.Select((id, index) =>
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{Api}{method}/v1/");
+        request.Content = new FormUrlEncodedContent(ids.Select((id, index) =>
             KeyValuePair.Create($"publishedfileids[{index}]", id.ToString(CultureInfo.InvariantCulture)))
             .Prepend(KeyValuePair.Create(count, ids.Length.ToString(CultureInfo.InvariantCulture))));
-        using var response = await client.PostAsync($"{Api}{method}/v1/", form, token).ConfigureAwait(false);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
+        const string sizeError = "Steam returned too much Workshop data.";
+        if (response.Content.Headers.ContentLength > MaxResponseBytes)
+            throw new InvalidDataException(sizeError);
+        try
+        {
+            await response.Content.LoadIntoBufferAsync(MaxResponseBytes, token).ConfigureAwait(false);
+        }
+        catch (HttpRequestException error) when (error.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+        {
+            throw new InvalidDataException(sizeError, error);
+        }
+
         await using var body = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
 
         return await JsonDocument.ParseAsync(body, cancellationToken: token).ConfigureAwait(false);

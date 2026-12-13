@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -38,13 +39,19 @@ public sealed class CollectionProfileTests
         restarted.Get(Original.Id).Members.Should().Equal(Original.Members);
         restarted.Unfollow(Original.Id).Should().BeTrue();
 
-        var archived = new CollectionProfile(path, _ => throw new System.InvalidOperationException("Unfollowed collections must not be checked."));
+        var archiveLookups = new List<ulong>();
+        var archived = new CollectionProfile(path, id =>
+        {
+            archiveLookups.Add(id);
+            return Task.FromResult(Original);
+        });
         archived.All.Should().BeEmpty();
         var entry = archived.Entries.Should().ContainSingle().Which;
         entry.Unfollowed.Should().BeTrue();
         entry.Preview.Members.Should().Equal(Original.Members);
         archived.Check(Original.Id);
         archived.Follow(Original.Id);
+        archiveLookups.Should().BeEmpty();
         archived.Entries.Should().ContainSingle().Which.Unfollowed.Should().BeFalse();
         new CollectionProfile(path, _ => Task.FromResult(Original)).Get(Original.Id).Members.Should().Equal(Original.Members);
     }
@@ -154,40 +161,44 @@ public sealed class CollectionProfileTests
     }
 
     [TestMethod]
-    public void LegacyIgnoredIdsGainProvenanceWithoutLosingUnknownIds()
+    [DataRow(".ignored.json", "[2,9001]")]
+    [DataRow(".ignored.xml", "<IgnoredMods><Mod id=\"2\"><Source id=\"101\"><Title>Original</Title></Source></Mod><Mod id=\"9001\" /></IgnoredMods>")]
+    public void LegacyIgnoredIdsSurviveWithOrWithoutSourceMetadata(string extension, string saved)
     {
         FollowOriginal();
-        File.WriteAllText(Path.ChangeExtension(path, ".ignored.json"), "[2,9001]");
-        var profile = new CollectionProfile(path);
+        File.WriteAllText(Path.ChangeExtension(path, extension), saved);
+        var profile = new CollectionProfile(path, _ => Task.FromResult(Original));
 
-        profile.SetIgnored(2, true, Original).Should().BeTrue();
-        profile.SetIgnored(3, true, Original).Should().BeTrue();
+        profile.SetIgnored(3, true).Should().BeTrue();
 
-        var restarted = new CollectionProfile(path);
-        restarted.IgnoredEntries().Should().Equal(
-            (9001UL, (string)null, (string)null),
-            (2UL, "Mod 2", "Original"),
-            (3UL, "Mod 3", "Original"));
-        restarted.IgnoredMods.Should().BeEquivalentTo(new ulong[] { 2, 3, 9001 });
+        var entries = XElement.Load(Path.ChangeExtension(path, ".ignored.xml")).Elements("Mod").ToArray();
+        entries.Select(entry => (ulong)entry.Attribute("id")).Should().BeEquivalentTo(new ulong[] { 2, 3, 9001 });
+        entries.Should().OnlyContain(entry => !entry.HasElements);
+        var restarted = new CollectionProfile(path, _ => Task.FromResult(Original));
+        restarted.IgnoredEntries().Should().Equal((9001UL, (string)null), (2UL, "Mod 2"), (3UL, "Mod 3"));
     }
 
     [TestMethod]
-    public void FailedIgnoreSaveKeepsPreviousState()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void FailedIgnoreSaveKeepsPreviousState(bool wasIgnored)
     {
         var profile = FollowOriginal();
+        if (wasIgnored)
+            profile.SetIgnored(2, true).Should().BeTrue();
         var initialVersion = profile.IgnoreVersion;
         var initialReviewVersion = profile.ReviewVersion;
         Directory.CreateDirectory(Path.ChangeExtension(path, ".ignored.xml.tmp"));
 
-        profile.SetIgnored(2, true).Should().BeFalse();
-        profile.IsIgnored(2).Should().BeFalse();
-        profile.AllowsSubscription(2).Should().BeTrue();
+        profile.SetIgnored(2, !wasIgnored).Should().BeFalse();
+        profile.IsIgnored(2).Should().Be(wasIgnored);
+        profile.AllowsSubscription(2).Should().Be(!wasIgnored);
         profile.IgnoreVersion.Should().Be(initialVersion);
         profile.ReviewVersion.Should().Be(initialReviewVersion);
     }
 
     [TestMethod]
-    public void InvalidIgnoreSettingsBlockNewSubscriptionsWithoutDisablingRemovals()
+    public void InvalidIgnoreSettingsBlockWorkshopActionsFromReview()
     {
         FollowOriginal();
         File.WriteAllText(Path.ChangeExtension(path, ".ignored.xml"), "invalid XML");
@@ -199,6 +210,8 @@ public sealed class CollectionProfileTests
         profile.SetIgnored(4, true).Should().BeFalse();
         profile.ReviewMods().Should().ContainSingle(row => row.Mod.Id == 4).Which.Subscription.Should().BeNull();
         Actions(profile).Should().Equal((3UL, false));
+        profile.ConfirmedReviewRemovals(0, profile.ReviewDeltas().ToHashSet()).Should().BeEmpty();
+        profile.CanDispatchReviewRemoval(3, enabled: false).Should().BeFalse();
     }
 
     [TestMethod]
@@ -217,7 +230,7 @@ public sealed class CollectionProfileTests
         var preview = profile.Entries.Should().ContainSingle().Which;
         preview.Followed.Should().BeNull();
         preview.Preview.Members.Should().Equal(Original.Members);
-        new CollectionProfile(path).All.Should().BeEmpty();
+        new CollectionProfile(path, _ => lookup.Task).All.Should().BeEmpty();
 
         profile.Follow(Original.Id);
         profile.Progress(Original.Id).Should().BeNull();
@@ -258,6 +271,46 @@ public sealed class CollectionProfileTests
     }
 
     [TestMethod]
+    public void RecheckAfterUnfollowingQueuedCollectionWaitsBehindOlderRequests()
+    {
+        var ids = Enumerable.Range(101, 6).Select(id => (ulong)id).ToArray();
+        var fifth = ids[4];
+        SaveCollections(ids);
+        var pending = ids.ToDictionary(id => id, _ => new TaskCompletionSource<WorkshopCollection>());
+        var started = new List<ulong>();
+        var profile = new CollectionProfile(path, id =>
+        {
+            started.Add(id);
+            return pending[id].Task;
+        });
+
+        profile.Progress(fifth).Should().Contain("Waiting");
+        Directory.CreateDirectory(path + ".tmp");
+        profile.Unfollow(fifth).Should().BeFalse();
+        profile.Progress(fifth).Should().Contain("Waiting");
+        Directory.Delete(path + ".tmp");
+
+        profile.Unfollow(fifth).Should().BeTrue();
+        profile.IsChecking(fifth).Should().BeFalse();
+        profile.Follow(fifth);
+        profile.Recheck(fifth);
+
+        pending[ids[0]].SetResult(Snapshot(ids[0], $"Collection {ids[0]}"));
+        profile.Update();
+        started.Should().Equal(ids.Take(4).Append(ids[5]));
+        profile.Progress(fifth).Should().Contain("Waiting");
+
+        pending[ids[5]].SetResult(Snapshot(ids[5], $"Collection {ids[5]}"));
+        profile.Update();
+        started.Should().Equal(ids.Take(4).Append(ids[5]).Append(fifth));
+
+        pending[fifth].SetResult(Snapshot(fifth, "Fresh recheck"));
+        profile.Update();
+        profile.Get(fifth).Title.Should().Be("Fresh recheck");
+        profile.IsChecking(fifth).Should().BeFalse();
+    }
+
+    [TestMethod]
     public void FailedCompletedBatchKeepsEverySavedSnapshotAndPublishesNothing()
     {
         var ids = Enumerable.Range(201, 4).Select(id => (ulong)id).ToArray();
@@ -282,6 +335,25 @@ public sealed class CollectionProfileTests
     }
 
     [TestMethod]
+    public void FailedBatchDoesNotPersistReplacementOrNewFollowButStillPublishesPreview()
+    {
+        SaveCollections(101);
+        var profile = new CollectionProfile(path, id => Task.FromResult(Snapshot(id, $"Reply {id}")));
+        profile.Follow(102);
+        profile.Check(103);
+        Directory.CreateDirectory(path + ".tmp");
+
+        profile.Update();
+
+        profile.Get(101).Title.Should().Be("Collection 101");
+        profile.Get(102).Should().BeNull();
+        profile.Error(101).Should().Be("Could not save the collection snapshot.");
+        profile.Error(102).Should().Be("Could not save the collection snapshot.");
+        profile.Entries.Should().ContainSingle(entry => entry.Id == 103).Which.Preview.Title.Should().Be("Reply 103");
+        profile.Changes.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public void PreviewCountCapEvictsOldestUnpinnedAndKeepsSelectedAndNewest()
     {
         var ids = Enumerable.Range(1001, 105).Select(id => (ulong)id).ToArray();
@@ -292,9 +364,9 @@ public sealed class CollectionProfileTests
         while (ids.Any(profile.IsChecking))
             profile.Update();
 
-        profile.Preview(ids[0]).Should().NotBeNull();
-        profile.Preview(ids[1]).Should().BeNull();
-        profile.Preview(ids[^1]).Should().NotBeNull();
+        profile.Entries.Should().Contain(entry => entry.Id == ids[0] && entry.Preview != null);
+        profile.Entries.Should().NotContain(entry => entry.Id == ids[1]);
+        profile.Entries.Should().Contain(entry => entry.Id == ids[ids.Length - 1] && entry.Preview != null);
         profile.Entries.Should().HaveCount(100);
     }
 
@@ -309,9 +381,9 @@ public sealed class CollectionProfileTests
         while (ids.Any(profile.IsChecking))
             profile.Update();
 
-        profile.Preview(ids[0]).Should().NotBeNull();
-        profile.Preview(ids[1]).Should().BeNull();
-        profile.Preview(ids[^1]).Should().NotBeNull();
+        profile.Entries.Should().Contain(entry => entry.Id == ids[0] && entry.Preview != null);
+        profile.Entries.Should().NotContain(entry => entry.Id == ids[1]);
+        profile.Entries.Should().Contain(entry => entry.Id == ids[ids.Length - 1] && entry.Preview != null);
         profile.Entries.Count.Should().BeLessThan(ids.Length);
         profile.Entries.Sum(entry => entry.Preview?.Members.Length ?? 0).Should().BeLessThanOrEqualTo(21200);
     }
@@ -326,9 +398,9 @@ public sealed class CollectionProfileTests
             profile.Check(id);
         profile.Update();
 
-        profile.Preview(ids[0]).Should().NotBeNull();
-        profile.Preview(ids[1]).Should().BeNull();
-        profile.Preview(ids[2]).Members.Should().HaveCount(21001);
+        profile.Entries.Should().Contain(entry => entry.Id == ids[0] && entry.Preview != null);
+        profile.Entries.Should().NotContain(entry => entry.Id == ids[1]);
+        profile.Entries.Should().ContainSingle(entry => entry.Id == ids[2]).Which.Preview.Members.Should().HaveCount(21001);
     }
 
     [TestMethod]
@@ -343,8 +415,8 @@ public sealed class CollectionProfileTests
 
         profile.Update();
 
-        profile.Preview(requestedId).Should().NotBeNull();
-        profile.Preview(otherId).Should().NotBeNull();
+        profile.Entries.Should().Contain(entry => entry.Id == requestedId && entry.Preview != null);
+        profile.Entries.Should().Contain(entry => entry.Id == otherId && entry.Preview != null);
     }
 
     [TestMethod]
@@ -459,14 +531,22 @@ public sealed class CollectionProfileTests
         var removed = profile.ReviewMods().Single(row => row.Mod.Id == 3);
         profile.SetChangeIgnored(removed, true);
         Actions(profile).Should().Equal((4UL, true));
-        profile.ReviewMods(dismissed: true).Should().ContainSingle().Which.Mod.Id.Should().Be(3);
-        var reopened = new CollectionProfile(path);
+        profile.DismissedReviewMods().Should().ContainSingle().Which.Mod.Mod.Id.Should().Be(3);
+        var reopened = new CollectionProfile(path, _ => Task.FromResult(Changed));
         reopened.ReviewMods().Should().Contain(row => row.Mod.Id == 3);
-        reopened.ReviewMods(dismissed: true).Should().BeEmpty();
+        reopened.DismissedReviewMods().Should().BeEmpty();
 
         profile.SetChangeIgnored(removed, false);
         Actions(profile).Should().Contain((3UL, false));
         profile.SetChangeIgnored(removed, true);
+        profile.SetChangeIgnored(profile.ReviewMods().Single(row => row.Mod.Id == 4), true);
+        var renamed = Mod(4) with { Title = "New name" };
+        snapshot = Changed with { Members = [Mod(2), Mod(1), renamed] };
+        profile.Recheck(Original.Id);
+        profile.Update();
+        profile.ReviewMods().Should().ContainSingle().Which.Mod.Should().Be(renamed);
+        profile.DismissedReviewMods().Should().ContainSingle().Which.Mod.Mod.Should().Be(removed.Mod);
+
         snapshot = Original;
         profile.Recheck(Original.Id);
         profile.Update();
@@ -475,7 +555,7 @@ public sealed class CollectionProfileTests
         profile.Update();
 
         Actions(profile).Should().Contain((3UL, false));
-        profile.ReviewMods(dismissed: true).Should().BeEmpty();
+        profile.DismissedReviewMods().Should().BeEmpty();
     }
 
     [TestMethod]
@@ -490,7 +570,8 @@ public sealed class CollectionProfileTests
         profile.Follow(second.Id);
         profile.Update();
         firstSnapshot = Original with { Members = [Mod(2), Mod(3)] };
-        secondSnapshot = second with { Members = [Mod(7), moved] };
+        var renamed = moved with { Title = "New name" };
+        secondSnapshot = second with { Members = [Mod(7), renamed] };
         profile.Recheck(Original.Id);
         profile.Recheck(second.Id);
         profile.Update();
@@ -500,10 +581,119 @@ public sealed class CollectionProfileTests
         row.Summary.Should().Be("+ Added · − Removed");
         profile.ReviewMods(Original.Id).Should().ContainSingle().Which.Protection.Should().Be("Second");
 
+        profile.SetChangeIgnored(row, true);
+        var dismissed = profile.DismissedReviewMods().ToDictionary(entry => entry.CollectionId, entry => entry.Mod);
+        dismissed[Original.Id].Mod.Should().Be(moved);
+        dismissed[Original.Id].Summary.Should().Be("− Removed");
+        dismissed[second.Id].Mod.Should().Be(renamed);
+        dismissed[second.Id].Summary.Should().Be("+ Added");
+        dismissed.Values.Should().OnlyContain(source => source.Subscription == null);
+        profile.SetChangeIgnored(dismissed[Original.Id], false);
+        profile.ReviewMods().Should().ContainSingle().Which.Summary.Should().Be("− Removed");
+        profile.DismissedReviewMods().Should().ContainSingle().Which.CollectionId.Should().Be(second.Id);
+        profile.SetChangeIgnored(dismissed[second.Id], false);
+
         profile.SetIgnored(moved.Id, true).Should().BeTrue();
         Actions(profile).Should().BeEmpty();
         profile.SetIgnored(moved.Id, false).Should().BeTrue();
         Actions(profile).Should().Equal((moved.Id, true));
+    }
+
+    [TestMethod]
+    public void GlobalIgnoreHidesRemovalsFromBothReviewListsWithoutChangingRawDeltas()
+    {
+        var removed = Mod(3);
+        var second = new WorkshopCollection(202, "Second", [removed]);
+        var firstNow = Original with { Members = [Mod(1), Mod(2)] };
+        var secondNow = second with { Members = [] };
+        var initial = new CollectionProfile(path, id => Task.FromResult(id == Original.Id ? Original : second));
+        initial.Follow(Original.Id);
+        initial.Follow(second.Id);
+        initial.Update();
+        Task<WorkshopCollection> Fetch(ulong id) => Task.FromResult(id == Original.Id ? firstNow : secondNow);
+        var profile = new CollectionProfile(path, Fetch);
+        profile.Update();
+        profile.SetChangeIgnored(profile.ReviewMods(Original.Id).Single(), true);
+        profile.DismissedReviewMods().Should().ContainSingle().Which.CollectionId.Should().Be(Original.Id);
+        Actions(profile).Should().Equal((removed.Id, false));
+
+        profile.SetIgnored(removed.Id, true).Should().BeTrue();
+        profile.ReviewMods().Should().BeEmpty();
+        profile.DismissedReviewMods().Should().BeEmpty();
+        profile.ReviewDeltas().Should().BeEquivalentTo(new ReviewDelta[]
+        {
+            new(Original.Id, new(removed, null)), new(second.Id, new(removed, null))
+        });
+        profile.IgnoredEntries().Should().Equal((removed.Id, removed.Title));
+        profile.Get(Original.Id).Members.Should().Equal(firstNow.Members);
+
+        var restarted = new CollectionProfile(path, Fetch);
+        restarted.ReviewMods().Should().BeEmpty();
+        restarted.ReviewDeltas(second.Id).Should().Equal(new ReviewDelta(second.Id, new(removed, null)));
+        restarted.SetIgnored(removed.Id, false).Should().BeTrue();
+        Actions(restarted).Should().Equal((removed.Id, false));
+        restarted.ReviewMods().Should().ContainSingle().Which.Deltas.Should().HaveCount(2);
+        var confirmed = restarted.ReviewDeltas().ToHashSet();
+        restarted.ConfirmedReviewRemovals(0, confirmed).Should().Equal(removed.Id);
+        restarted.ConfirmedReviewRemovals(second.Id, restarted.ReviewDeltas(Original.Id).ToHashSet()).Should().BeEmpty();
+        var unignoredRestart = new CollectionProfile(path, Fetch);
+        Actions(unignoredRestart).Should().Equal((removed.Id, false));
+    }
+
+    [TestMethod]
+    public void ConfirmedRemovalRequiresACurrentExactUndismissedDeltaButDispatchSurvivesAcknowledgment()
+    {
+        FollowOriginal();
+        var removed = Mod(3);
+        var latest = Original with { Members = [Mod(1), Mod(2)] };
+        var profile = new CollectionProfile(path, _ => Task.FromResult(latest));
+        profile.Update();
+        var row = profile.ReviewMods().Single();
+        var confirmed = row.Deltas.ToHashSet();
+        profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().Equal(removed.Id);
+
+        profile.SetChangeIgnored(row, true);
+        profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().BeEmpty();
+        profile.SetChangeIgnored(row, false);
+        profile.MarkReviewed([profile.Get(Original.Id)], all: false, out _).Should().BeTrue();
+        profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().BeEmpty();
+        profile.CanDispatchReviewRemoval(removed.Id, enabled: false).Should().BeTrue();
+        profile.CanDispatchReviewRemoval(removed.Id, enabled: true).Should().BeFalse();
+
+        latest = Original with { Members = [Mod(1), Mod(2), removed with { Title = "New name" }] };
+        profile.Recheck(Original.Id);
+        profile.Update();
+        profile.MarkReviewed([profile.Get(Original.Id)], all: false, out _).Should().BeTrue();
+        latest = Original with { Members = [Mod(1), Mod(2)] };
+        profile.Recheck(Original.Id);
+        profile.Update();
+        profile.ReviewMods().Should().ContainSingle().Which.Subscription.Should().BeFalse();
+        profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public void ConfirmationAndDispatchRejectGlobalIgnoreAndNewProtectionAcrossCollections()
+    {
+        FollowOriginal();
+        var removed = Mod(3);
+        var firstNow = Original with { Members = [Mod(1), Mod(2)] };
+        var second = new WorkshopCollection(202, "Second", [removed]);
+        var profile = new CollectionProfile(path, id => Task.FromResult(id == Original.Id ? firstNow : second));
+        profile.Update();
+        var confirmed = profile.ReviewDeltas(Original.Id).ToHashSet();
+        profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().Equal(removed.Id);
+        profile.CanDispatchReviewRemoval(removed.Id, enabled: false).Should().BeTrue();
+
+        profile.SetIgnored(removed.Id, true).Should().BeTrue();
+        profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().BeEmpty();
+        profile.CanDispatchReviewRemoval(removed.Id, enabled: false).Should().BeFalse();
+        profile.SetIgnored(removed.Id, false).Should().BeTrue();
+        profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().Equal(removed.Id);
+
+        profile.Follow(second.Id);
+        profile.Update();
+        profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().BeEmpty();
+        profile.CanDispatchReviewRemoval(removed.Id, enabled: false).Should().BeFalse();
     }
 
     [TestMethod]
@@ -617,7 +807,7 @@ public sealed class CollectionProfileTests
         const string saved = "<Collections><Collection id=\"101\"><Title>Current</Title><Members /><Reviewed><Members /></Reviewed></Collection></Collections>";
         File.WriteAllText(path, saved);
 
-        var profile = new CollectionProfile(path);
+        var profile = new CollectionProfile(path, _ => Task.FromResult(Original));
 
         profile.LoadError.Should().NotBeNull();
         profile.All.Should().BeEmpty();
@@ -627,14 +817,13 @@ public sealed class CollectionProfileTests
     [TestMethod]
     public void OrphanedAlwaysIgnoredIdsSurviveRestartAndCanBeRemoved()
     {
-        var profile = new CollectionProfile(path);
+        var profile = new CollectionProfile(path, _ => Task.FromResult(Original));
         profile.SetIgnored(9001, true).Should().BeTrue();
-        var restarted = new CollectionProfile(path);
+        var restarted = new CollectionProfile(path, _ => Task.FromResult(Original));
 
-        restarted.IgnoredMods.Should().Contain(9001);
-        restarted.FindReviewMod(9001).Should().BeNull();
+        restarted.IgnoredEntries().Should().Equal((9001UL, (string)null));
         restarted.SetIgnored(9001, false).Should().BeTrue();
-        new CollectionProfile(path).IgnoredMods.Should().NotContain(9001);
+        new CollectionProfile(path, _ => Task.FromResult(Original)).IgnoredEntries().Should().BeEmpty();
     }
 
     private void SaveCollections(params ulong[] ids) => new XElement("Collections", ids.Select(id =>

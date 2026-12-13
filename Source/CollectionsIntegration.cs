@@ -8,6 +8,7 @@ using Steamworks;
 using UnityEngine;
 using Verse;
 using Verse.Steam;
+using SubscriptionRequest = Collections.SubscriptionQueue<Collections.CollectionProfile>.Request;
 
 namespace Collections;
 
@@ -17,15 +18,9 @@ internal static class CollectionsIntegration
     private static readonly Dictionary<ulong, ModMetaData> installed = new();
     private static readonly WorkshopModIdentity workshopIdentity = new();
     private static bool refreshingInstalledMods;
-    private static readonly Dictionary<ulong, (bool Subscribe, IDisposable Callback)> subscriptionRequests = new();
-    private static readonly Dictionary<ulong, string> subscriptionErrors = new();
-    private static readonly Queue<SubscriptionRequest> subscriptionQueue = new();
-    private static readonly Dictionary<ulong, bool> queuedSubscriptionActions = new();
-    private static long nextSubscriptionAt = Environment.TickCount64;
-    private static bool subscriptionInterruptionLogged;
+    private static readonly SubscriptionQueue<CollectionProfile> subscriptionQueue = new(
+        Environment.TickCount64, static () => Profile, SubscriptionRestriction);
     private static CollectionProfile profile;
-
-    private sealed record SubscriptionRequest(ulong Id, bool Subscribe, CollectionProfile Profile, Action Started);
 
     static CollectionsIntegration()
     {
@@ -60,11 +55,11 @@ internal static class CollectionsIntegration
 
     internal static ulong PublishedFileId(ModMetaData mod) => workshopIdentity.PublishedFileId(mod);
 
-    internal static string SubscriptionError(ulong id) => subscriptionErrors.GetValueOrDefault(id);
+    internal static string SubscriptionError(ulong id) => subscriptionQueue.Error(id);
 
     internal static bool CanReadSteamState => SteamManager.Initialized;
     internal static bool SteamOnline => CanReadSteamState && SteamUser.BLoggedOn();
-    internal static long SubscriptionVersion { get; private set; }
+    internal static long SubscriptionVersion => subscriptionQueue.Version;
     internal static long InstalledVersion { get; private set; }
     internal static int QueuedSubscriptionCount => subscriptionQueue.Count;
 
@@ -79,29 +74,24 @@ internal static class CollectionsIntegration
     private static bool IsSubscribed(EItemState state) => (state & EItemState.k_EItemStateSubscribed) != 0;
 
     internal static bool CanSubscribe(CollectionProfile current, ulong id, bool online, bool subscribed) =>
-        online && !subscribed && LocalSubscriptionBlock(current, id, subscribe: true) == null;
+        online && !subscribed && PendingSubscription(id) == null && SubscriptionRestriction(current, id, subscribe: true) == null;
 
     internal static string SubscriptionBlock(CollectionProfile current, ulong id, bool subscribe, bool online) =>
-        LocalSubscriptionBlock(current, id, subscribe) ?? (!online ? "Steam offline"
+        PendingSubscription(id) ?? SubscriptionRestriction(current, id, subscribe) ?? (!online ? "Steam offline"
         : IsSubscribed(id) == subscribe ? subscribe ? "Already subscribed" : "Already unsubscribed"
         : null);
 
-    private static string LocalSubscriptionBlock(CollectionProfile current, ulong id, bool subscribe, bool includeQueued = true) =>
-        (includeQueued ? PendingSubscription(id) : subscriptionRequests.ContainsKey(id) ? "Request pending" : null)
-        ?? (subscribe && !(current ?? Profile).AllowsSubscription(id) ? "Additions blocked"
-        : subscribe && Installed(id) != null ? "Installed" : null);
+    private static string SubscriptionRestriction(CollectionProfile current, ulong id, bool subscribe) =>
+        subscribe && !(current ?? Profile).AllowsSubscription(id) ? "Additions blocked"
+        : subscribe && Installed(id) != null ? "Installed" : null;
 
-    internal static string PendingSubscription(ulong id) => subscriptionRequests.TryGetValue(id, out var request)
-        ? request.Subscribe ? "Subscribing…" : "Unsubscribing…"
-        : queuedSubscriptionActions.TryGetValue(id, out var subscribe)
-            ? subscribe ? "Queued for subscription…" : "Queued for unsubscription…"
-            : null;
+    internal static string PendingSubscription(ulong id) => subscriptionQueue.Status(id);
 
     internal static string SubscriptionStatus(ulong id, bool online, ModMetaData installed)
     {
         if (PendingSubscription(id) is { } pending) return pending;
 
-        if (subscriptionErrors.ContainsKey(id)) return "Failed";
+        if (SubscriptionError(id) != null) return "Failed";
 
         if (installed != null) return installed.Active ? "Enabled" : "Disabled";
 
@@ -127,86 +117,23 @@ internal static class CollectionsIntegration
             QueueSubscription(id, subscribe: true, current);
     }
 
-    internal static bool QueueSubscription(ulong id, bool subscribe, CollectionProfile current = null, Action started = null)
+    internal static bool QueueSubscription(ulong id, bool subscribe, CollectionProfile current = null, Action started = null,
+        Func<bool> stillEligible = null) => subscriptionQueue.TryEnqueue(id, subscribe, current, started, stillEligible);
+
+    private static void DispatchQueuedSubscription() => subscriptionQueue.Dispatch<SteamAPICall_t>(Environment.TickCount64,
+        static () => SteamOnline, IsSubscribed, StartRequest, TrackRequest, LogSubscriptionInterruption);
+
+    private static SteamAPICall_t? StartRequest(SubscriptionRequest request)
     {
-        if (id == 0 || LocalSubscriptionBlock(current, id, subscribe) != null)
-            return false;
-
-        queuedSubscriptionActions.Add(id, subscribe);
-        subscriptionQueue.Enqueue(new(id, subscribe, current ?? Profile, started));
-        SubscriptionVersion++;
-
-        return true;
+        var item = new PublishedFileId_t(request.Id);
+        var call = request.Subscribe ? SteamUGC.SubscribeItem(item) : SteamUGC.UnsubscribeItem(item);
+        return call == SteamAPICall_t.Invalid ? null : call;
     }
 
-    private static void DispatchQueuedSubscription()
+    private static void TrackRequest(SubscriptionRequest request, SteamAPICall_t call)
     {
-        if (subscriptionQueue.Count == 0)
-        {
-            subscriptionInterruptionLogged = false;
-
-            return;
-        }
-
-        var now = Environment.TickCount64;
-        if (now < nextSubscriptionAt)
-            return;
-
-        nextSubscriptionAt = now + 100;
-
-        for (var attempt = 0; attempt < 5 && subscriptionQueue.Count != 0; attempt++)
-        {
-            var request = subscriptionQueue.Peek();
-            if (!SteamOnline)
-            {
-                LogSubscriptionInterruption(request.Id, "Steam is offline");
-                break;
-            }
-
-            var blocked = LocalSubscriptionBlock(request.Profile, request.Id, request.Subscribe, includeQueued: false) != null;
-            if (blocked || IsSubscribed(request.Id) == request.Subscribe)
-            {
-                RemoveQueuedSubscription(request.Id);
-                SubscriptionVersion++;
-                continue;
-            }
-
-            var item = new PublishedFileId_t(request.Id);
-            var call = request.Subscribe ? SteamUGC.SubscribeItem(item) : SteamUGC.UnsubscribeItem(item);
-            if (call == SteamAPICall_t.Invalid)
-            {
-                if (!SteamOnline)
-                {
-                    LogSubscriptionInterruption(request.Id, "Steam went offline while sending the request");
-                    break;
-                }
-
-                subscriptionErrors[request.Id] = $"Steam could not start the {(request.Subscribe ? "subscription" : "unsubscription")}.";
-                RemoveQueuedSubscription(request.Id);
-                SubscriptionVersion++;
-                continue;
-            }
-
-            RemoveQueuedSubscription(request.Id);
-            subscriptionErrors.Remove(request.Id);
-            TrackRequest(request.Id, request.Subscribe, call);
-            subscriptionInterruptionLogged = false;
-            SubscriptionVersion++;
-            request.Started?.Invoke();
-        }
-
-        if (subscriptionQueue.Count == 0)
-            subscriptionInterruptionLogged = false;
-    }
-
-    private static void RemoveQueuedSubscription(ulong id)
-    {
-        subscriptionQueue.Dequeue();
-        queuedSubscriptionActions.Remove(id);
-    }
-
-    private static void TrackRequest(ulong id, bool subscribe, SteamAPICall_t call)
-    {
+        var id = request.Id;
+        var subscribe = request.Subscribe;
         var action = subscribe ? "subscription" : "unsubscription";
         if (subscribe)
             Track<RemoteStorageSubscribePublishedFileResult_t>(response => response.m_eResult);
@@ -215,31 +142,16 @@ internal static class CollectionsIntegration
 
         void Track<T>(Func<T, EResult> getResult) where T : struct
         {
-            var callback = CallResult<T>.Create((response, failed) =>
-            {
-                if (subscriptionRequests.Remove(id, out var request))
-                    request.Callback.Dispose();
-
-                if (failed)
-                    subscriptionErrors[id] = $"Steam could not complete the {action}.";
-                else if (getResult(response) is var result && result != EResult.k_EResultOK)
-                    subscriptionErrors[id] = $"Steam {action} failed: {result}.";
-
-                SubscriptionVersion++;
-            });
-            subscriptionRequests.Add(id, (subscribe, callback));
+            var callback = CallResult<T>.Create((response, failed) => subscriptionQueue.Complete(id,
+                failed ? $"Steam could not complete the {action}."
+                : getResult(response) is var result && result != EResult.k_EResultOK ? $"Steam {action} failed: {result}." : null));
+            subscriptionQueue.Track(id, subscribe, callback);
             callback.Set(call);
         }
     }
 
-    private static void LogSubscriptionInterruption(ulong id, string reason)
-    {
-        if (subscriptionInterruptionLogged)
-            return;
-
-        subscriptionInterruptionLogged = true;
+    private static void LogSubscriptionInterruption(ulong id, string reason) =>
         Log.Warning($"Collections: queued Workshop request for {id} paused: {reason}.");
-    }
 
     internal static void OpenChanges(CollectionProfile current, ulong collectionId = 0)
     {
@@ -255,7 +167,7 @@ internal static class CollectionsIntegration
         refreshingInstalledMods = true;
         try
         {
-            SubscriptionVersion++;
+            subscriptionQueue.Invalidate();
             var mods = ModLister.AllInstalledMods;
             workshopIdentity.Rebuild(
                 WorkshopItems.AllSubscribedItems.Where(item => item is WorkshopItem_Mod),

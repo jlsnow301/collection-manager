@@ -26,16 +26,10 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     private ulong selected = initiallySelected;
     private Vector2 collectionScroll;
     private Vector2 modScroll;
-    private readonly HashSet<ulong> excludedAdditions = new();
-    private readonly HashSet<ReviewDelta> selectedRemovals = new();
-    private readonly record struct RowState(bool Eligible, string Status);
-
-    private readonly List<ReviewMod> eligible = new();
-    private readonly Dictionary<ulong, RowState> states = new();
+    private readonly CollectionReviewSelection selection = new();
     private readonly List<(ulong Id, string Title, string Added, string Removed, int AddedSquares, int RemovedSquares)> collections = new();
-    private int subscriptionCount;
-    private int unsubscriptionCount;
     private long installedVersion = -1;
+    private long subscriptionVersion = -1;
     private bool eligibilityRefreshRequired;
     private long refreshAt;
     private bool steamOnline;
@@ -114,7 +108,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         foreach (var (id, updated) in profile.Changes)
         {
             var (addedSquares, removedSquares) = DiffSquares(updated.Added, updated.Removed);
-            collections.Add((id, updated.After.Title, $"+{updated.Added}", $"-{updated.Removed}", addedSquares, removedSquares));
+            collections.Add((id, CollectionProvenance.InlineText(updated.After.Title), $"+{updated.Added}", $"-{updated.Removed}", addedSquares, removedSquares));
         }
 
         rows.Clear();
@@ -132,7 +126,8 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             if (selected != 0 && id != selected)
                 continue;
 
-            rows.Add((change.Details.Length == 0 ? change.After.Title : $"{change.After.Title} · {change.Details}", null, 0));
+            var title = CollectionProvenance.InlineText(change.After.Title);
+            rows.Add((change.Details.Length == 0 ? title : $"{title} · {change.Details}", null, 0));
 
             foreach (var mod in groups[id])
                 rows.Add((null, mod, 0));
@@ -148,56 +143,26 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     private void BuildIgnoredRows()
     {
         rows.Add(("Ignored changes · this session", null, 0));
-        var dismissed = profile.ReviewMods(dismissed: true).ToArray();
-        if (dismissed.Length == 0)
+        var dismissed = profile.DismissedReviewMods().ToLookup(entry => entry.CollectionId, entry => entry.Mod);
+        if (dismissed.Count == 0)
             rows.Add(("No ignored changes.", null, 0));
         else
         {
-            var sourceNames = new Dictionary<ulong, string>();
-
-            string SourceName(ulong collectionId)
+            var groups = dismissed.Select(group => (Group: group, Title: profile.Change(group.Key)?.After.Title ?? "Unknown collection"));
+            foreach (var (group, title) in groups.OrderBy(entry => entry.Title, StringComparer.Ordinal).ThenBy(entry => entry.Group.Key))
             {
-                if (!sourceNames.TryGetValue(collectionId, out var name))
-                {
-                    name = profile.Change(collectionId)?.After.Title;
-                    sourceNames.Add(collectionId, string.IsNullOrWhiteSpace(name) ? "Unknown collection" : name);
-                }
-
-                return sourceNames[collectionId];
-            }
-
-            var groups = new Dictionary<ulong, List<ReviewMod>>();
-
-            foreach (var mod in dismissed)
-                foreach (var source in mod.Deltas.GroupBy(delta => delta.CollectionId))
-                {
-                    if (!groups.TryGetValue(source.Key, out var mods))
-                        groups.Add(source.Key, mods = new());
-
-                    mods.Add(mod with { Deltas = source.ToArray() });
-                }
-
-            foreach (var (sourceId, mods) in groups.OrderBy(group => SourceName(group.Key), StringComparer.Ordinal).ThenBy(group => group.Key))
-            {
-                rows.Add(($"From {SourceName(sourceId)} ({sourceId})", null, 0));
-
-                foreach (var mod in mods)
+                rows.Add(($"From {CollectionProvenance.InlineText(title)} ({group.Key})", null, 0));
+                foreach (var mod in group)
                     rows.Add((null, mod, 0));
             }
         }
 
-        rows.Add(("Always ignored additions", null, 0));
-        var ignored = profile.IgnoredEntries().ToArray();
-        if (ignored.Length == 0)
+        rows.Add(("Always ignored mods", null, 0));
+        if (profile.IgnoredMods.Count == 0)
             rows.Add(("No mods are always ignored.", null, 0));
         else
-            foreach (var group in ignored.GroupBy(entry => entry.Source, StringComparer.Ordinal))
-            {
-                rows.Add(($"Source: {group.Key ?? "Unknown source"}", null, 0));
-
-                foreach (var entry in group)
-                    rows.Add((string.IsNullOrWhiteSpace(entry.Title) ? $"Workshop item {entry.Id}" : entry.Title, null, entry.Id));
-            }
+            foreach (var (id, title) in profile.IgnoredEntries())
+                rows.Add((CollectionProvenance.InlineText(title ?? "") is { Length: > 0 } name ? name : $"Workshop item {id}", null, id));
     }
 
     private void DrawCollections(Rect pane)
@@ -275,7 +240,8 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         else
         {
             var all = selected == 0;
-            var scope = all ? $"All updated ({renderedSnapshots.Length})" : profile.Change(selected)?.After.Title ?? "Selected collection";
+            var scope = all ? $"All updated ({renderedSnapshots.Length})"
+                : profile.Change(selected) is { } change ? CollectionProvenance.InlineText(change.After.Title) : "Selected collection";
             var mark = new Rect(pane.xMax - 148, pane.y, 148, 26);
             DrawLabel(new Rect(pane.x, pane.y, Math.Max(0, pane.width - 156), 26), $"Review scope: {scope}");
             if (Widgets.ButtonText(mark, all ? "Mark all reviewed" : "Mark reviewed",
@@ -290,11 +256,11 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         var controlsY = pane.y + 32;
         if (!managingIgnored)
         {
-            if (Widgets.ButtonText(new Rect(pane.x, controlsY, 133, 26), "Select all eligible", active: eligible.Count != 0))
-                SetAll(true);
+            if (Widgets.ButtonText(new Rect(pane.x, controlsY, 133, 26), "Select all eligible", active: selection.EligibleCount != 0))
+                selection.SetAll(true);
 
-            if (Widgets.ButtonText(new Rect(pane.x + 139, controlsY, 108, 26), "Clear selection", active: SelectedCount != 0))
-                SetAll(false);
+            if (Widgets.ButtonText(new Rect(pane.x + 139, controlsY, 108, 26), "Clear selection", active: selection.SelectedCount != 0))
+                selection.SetAll(false);
         }
 
         var listTop = managingIgnored ? 32 : 62;
@@ -324,23 +290,22 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         Widgets.EndScrollView();
     }
 
-    private int SelectedCount => subscriptionCount + unsubscriptionCount;
-
     private void RefreshEligibility(bool online)
     {
         var now = Environment.TickCount64;
         var installedIndexVersion = CollectionsIntegration.InstalledVersion;
-        var urgent = eligibilityRefreshRequired || online != steamOnline || installedIndexVersion != installedVersion;
+        var currentSubscriptionVersion = CollectionsIntegration.SubscriptionVersion;
+        var urgent = eligibilityRefreshRequired || online != steamOnline || installedIndexVersion != installedVersion
+            || currentSubscriptionVersion != subscriptionVersion;
         if (!urgent && now < refreshAt)
             return;
 
         refreshAt = now + 500;
         steamOnline = online;
         installedVersion = installedIndexVersion;
+        subscriptionVersion = currentSubscriptionVersion;
         eligibilityRefreshRequired = false;
-        states.Clear();
-        eligible.Clear();
-        subscriptionCount = unsubscriptionCount = 0;
+        selection.ClearEligibility();
         if (managingIgnored)
             return;
 
@@ -349,87 +314,45 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             if (mod == null)
                 continue;
 
-            var id = mod.Mod.Id;
             if (mod.Subscription is not { } subscribe)
             {
-                var reason = mod.Deltas.Any(delta => delta.Change.Before == null) && profile.IsIgnored(id) ? "Always ignored"
-                    : !mod.Mod.Available ? "Unavailable"
-                    : mod.Protection is { } collection ? $"Kept; still in {collection}" : null;
-                states[id] = new(false, reason);
+                var reason = !mod.Mod.Available ? "Unavailable"
+                    : mod.Protection is { } collection ? $"Kept; still in {CollectionProvenance.InlineText(collection)}" : null;
+                selection.Add(mod, null, reason);
                 continue;
             }
 
-            var block = CollectionsIntegration.SubscriptionBlock(profile, id, subscribe, online);
-            var error = CollectionsIntegration.SubscriptionError(id);
-            states[id] = new(block == null, error ?? block);
-            if (block != null)
-                continue;
-
-            eligible.Add(mod);
-            if (IsChosen(mod, subscribe))
-                UpdateCount(subscribe, 1);
+            var id = mod.Mod.Id;
+            var enabled = !subscribe && IsEnabled(id);
+            var block = enabled ? "Enabled; manage in Addons" : CollectionsIntegration.SubscriptionBlock(profile, id, subscribe, online);
+            selection.Add(mod, block, enabled ? block : CollectionsIntegration.SubscriptionError(id) ?? block);
         }
     }
-
-    private bool IsChosen(ReviewMod mod, bool subscribe) => subscribe ? !excludedAdditions.Contains(mod.Mod.Id)
-        : mod.Deltas.Any(selectedRemovals.Contains);
-
-    private void SetAll(bool chosen)
-    {
-        foreach (var mod in eligible)
-            SetChosen(mod, mod.Subscription.Value, chosen);
-    }
-
-    private void SetChosen(ReviewMod mod, bool subscribe, bool chosen)
-    {
-        if (chosen == IsChosen(mod, subscribe))
-            return;
-
-        if (subscribe)
-        {
-            if (chosen) excludedAdditions.Remove(mod.Mod.Id); else excludedAdditions.Add(mod.Mod.Id);
-        }
-        else
-            foreach (var delta in mod.Deltas)
-            {
-                if (chosen) selectedRemovals.Add(delta); else selectedRemovals.Remove(delta);
-            }
-
-        UpdateCount(subscribe, chosen ? 1 : -1);
-    }
-
-    private void UpdateCount(bool subscribe, int delta)
-    {
-        if (subscribe) subscriptionCount += delta; else unsubscriptionCount += delta;
-    }
-
-    private IEnumerable<ReviewMod> Chosen(bool subscribe) =>
-        eligible.Where(mod => mod.Subscription == subscribe && IsChosen(mod, subscribe));
 
     private void DrawMod(Rect row, ReviewMod mod)
     {
         var id = mod.Mod.Id;
         WorkshopMenuOptions.OpenOnRightClick(row, id);
-        var state = states.GetValueOrDefault(id);
+        var state = selection.State(id);
         if (state.Eligible)
         {
             var subscribe = mod.Subscription.Value;
-            var chosen = IsChosen(mod, subscribe);
+            var chosen = selection.IsChosen(mod, subscribe);
             Widgets.Checkbox(2, row.y + 13, ref chosen, size: 18);
-            SetChosen(mod, subscribe, chosen);
+            selection.SetChosen(mod, chosen);
         }
 
         var status = state.Status == null ? mod.Summary : $"{mod.Summary} · {state.Status}";
-        DrawLabel(new Rect(26, row.y + 1, row.width - 126, 22), mod.Mod.Title);
+        DrawLabel(new Rect(26, row.y + 1, row.width - 126, 22), CollectionProvenance.InlineText(mod.Mod.Title));
         var statusRect = new Rect(26, row.y + 23, row.width - 126, 22);
         CollectionWidgets.DrawStatus(statusRect, status);
         TooltipHandler.TipRegion(statusRect, status);
         var action = new Rect(row.xMax - 93, row.y + 10, 93, 27);
-        if (Widgets.ButtonText(action, managingIgnored ? "Restore" : "Ignore"))
+        if (Widgets.ButtonText(action, managingIgnored ? "Restore" : "Hide change"))
             IgnoreChange(mod, !managingIgnored);
 
         if (!managingIgnored)
-            TooltipHandler.TipRegion(action, "Hide this mod’s changes in the current review scope. This does not change Steam subscriptions.");
+            TooltipHandler.TipRegion(action, "Hide this mod’s changes in the current review scope for this session. Steam subscriptions are unchanged.");
     }
 
     private void DrawFooter(Rect rect)
@@ -456,11 +379,11 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         if (!managingIgnored)
         {
             button.x = rect.width - 3 * buttonWidth - 12;
-            if (CollectionWidgets.ActionButton(button, $"Subscribe to {subscriptionCount}", subscriptionCount > 0))
-                Apply(Chosen(true), true);
+            if (CollectionWidgets.ActionButton(button, $"Subscribe to {selection.SubscriptionCount}", selection.SubscriptionCount > 0))
+                ReportQueued(selection.Chosen(true).Count(mod => CollectionsIntegration.QueueSubscription(mod.Mod.Id, subscribe: true, profile)));
 
             button.x += buttonWidth + 6;
-            if (CollectionWidgets.ActionButton(button, $"Unsubscribe from {unsubscriptionCount}", unsubscriptionCount > 0))
+            if (CollectionWidgets.ActionButton(button, $"Unsubscribe from {selection.UnsubscriptionCount}", selection.UnsubscriptionCount > 0))
                 ConfirmUnsubscribe();
         }
 
@@ -472,23 +395,33 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     private void ConfirmUnsubscribe()
     {
         var scope = selected;
-        var chosen = Chosen(false).ToArray();
+        var chosen = selection.Chosen(false).ToArray();
         var confirmed = chosen.SelectMany(mod => mod.Deltas).ToHashSet();
-        var names = string.Join("\n", chosen.Select(mod => $"• {mod.Mod.Title}"));
+        var names = string.Join("\n", chosen.Select(mod => $"• {CollectionProvenance.ItemLabel(mod.Mod.Title, mod.Mod.Id)}"));
         Find.WindowStack.Add(new Dialog_MessageBox($"Unsubscribe from these Workshop mods?\n\n{names}\n\nRequests run only on the title screen and pause while a save is loaded.",
-            "Unsubscribe", () => Apply(profile.ReviewMods(scope).Where(mod => mod.Subscription == false && mod.Deltas.Any(confirmed.Contains)), false),
+            "Unsubscribe", () => QueueConfirmedRemovals(scope, confirmed),
             "Cancel", buttonADestructive: true)
         { closeOnAccept = false });
     }
 
-    private void Apply(IEnumerable<ReviewMod> mods, bool subscribe)
+    private void QueueConfirmedRemovals(ulong scope, IReadOnlySet<ReviewDelta> confirmed)
     {
+        var current = profile;
         var queued = 0;
-
-        foreach (var mod in mods)
-            if (CollectionsIntegration.QueueSubscription(mod.Mod.Id, subscribe, profile))
+        foreach (var id in current.ConfirmedReviewRemovals(scope, confirmed))
+        {
+            bool StillEligible() => current.CanDispatchReviewRemoval(id, IsEnabled(id));
+            if (StillEligible() && CollectionsIntegration.QueueSubscription(id, subscribe: false, current, stillEligible: StillEligible))
                 queued++;
+        }
 
+        ReportQueued(queued);
+    }
+
+    private static bool IsEnabled(ulong id) => CollectionsIntegration.Installed(id)?.Active == true;
+
+    private void ReportQueued(int queued)
+    {
         feedback = queued == 0 ? "No Workshop requests queued. Check the mod rows for status."
             : $"Queued {queued} Workshop request(s). Check the mod rows for status.";
         undoIgnore = null;
@@ -497,9 +430,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     private void MarkReviewed()
     {
         var scope = selected;
-        var acknowledged = profile.ReviewMods(scope).Concat(profile.ReviewMods(scope, dismissed: true))
-            .SelectMany(mod => mod.Deltas).ToHashSet();
-        var affectedIds = acknowledged.Select(delta => delta.Change.Mod.Id).ToHashSet();
+        var acknowledged = profile.ReviewDeltas(scope).ToHashSet();
         if (!profile.MarkReviewed(renderedSnapshots, scope == 0, out var stale))
         {
             feedback = stale ? "Changes changed while you were reviewing. Check the updated list and click again."
@@ -510,12 +441,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             return;
         }
 
-        selectedRemovals.RemoveWhere(acknowledged.Contains);
-        var remainingIds = profile.Changes.Values.SelectMany(change => change.Mods).Select(change => change.Mod.Id).ToHashSet();
-
-        foreach (var id in affectedIds)
-            if (!remainingIds.Contains(id))
-                excludedAdditions.Remove(id);
+        selection.Acknowledge(acknowledged, profile.ReviewDeltas());
 
         if (undoIgnore is { } undo)
         {
@@ -529,7 +455,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
 
     private void UnignoreMod(ulong id)
     {
-        feedback = profile.SetIgnored(id, false) ? "Future additions will be shown." : "Could not save ignored mods.";
+        feedback = profile.SetIgnored(id, false) ? "Mod changes are no longer hidden." : "Could not save ignored mods.";
         undoIgnore = null;
     }
 
@@ -537,7 +463,8 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     {
         profile.SetChangeIgnored(mod, ignored);
         undoIgnore = ignored ? mod : null;
-        feedback = ignored ? $"Ignored this change: {mod.Mod.Title}" : $"Restored change: {mod.Mod.Title}";
+        var title = CollectionProvenance.InlineText(mod.Mod.Title);
+        feedback = ignored ? $"Ignored this change: {title}" : $"Restored change: {title}";
     }
 
     private void Select(ulong id, bool showIgnored = false)

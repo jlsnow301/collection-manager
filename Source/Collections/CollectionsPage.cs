@@ -104,51 +104,12 @@ internal sealed class CollectionsPage : Page
 
         var reviewLabel = width < 400 ? $"Review ({reviewCount})"
             : reviewCount == 0 ? "Review changes" : $"Review changes ({reviewCount})";
-        if (stacked)
-        {
-            var halfWidth = Math.Max(0, (width - gap) / 2);
-            var review = new Rect(0, 0, halfWidth, 30);
-            if (Widgets.ButtonText(review, reviewLabel, active: reviewCount != 0))
-                CollectionsIntegration.OpenChanges(profile, profile.Change(selected) != null ? selected : 0);
-
-            TooltipHandler.TipRegion(review, "Review queued collection changes without changing Steam.");
-            var add = new Rect(halfWidth + gap, 0, halfWidth, 30);
-            if (Widgets.ButtonText(add, "+ Add collection"))
-                Find.WindowStack.Add(new CollectionLookupDialog(profile, SelectLookupResult));
-
-            if (showInvalid || showIgnored)
-            {
-                var both = showInvalid && showIgnored;
-                var rowWidth = both ? halfWidth : Math.Min(160, width);
-                var rowY = 36;
-                if (showInvalid)
-                {
-                    var invalid = new Rect(0, rowY, rowWidth, 30);
-                    if (Widgets.ButtonText(invalid, $"Invalid ({pane.UnavailableCount})"))
-                        pane.ShowInvalid();
-
-                    TooltipHandler.TipRegion(invalid, "Show unavailable Workshop items.");
-                }
-
-                if (showIgnored)
-                {
-                    var ignored = new Rect(both ? rowWidth + gap : 0, rowY, rowWidth, 30);
-                    if (Widgets.ButtonText(ignored, $"Ignored ({ignoredCount})"))
-                        CollectionChangesDialog.OpenIgnored(profile);
-
-                    TooltipHandler.TipRegion(ignored, $"Manage {ignoredCount} always-ignored mods.");
-                }
-
-                return 66;
-            }
-
-            return 30;
-        }
-
+        var halfWidth = Math.Max(0, (width - gap) / 2);
+        var rowWidth = showInvalid && showIgnored ? halfWidth : Math.Min(160, width);
         var x = width - requiredWidth;
+        var invalid = stacked ? new Rect(0, 36, rowWidth, 30) : new Rect(x, 0, invalidWidth, 30);
         if (showInvalid)
         {
-            var invalid = new Rect(x, 0, invalidWidth, 30);
             if (Widgets.ButtonText(invalid, $"Invalid ({pane.UnavailableCount})"))
                 pane.ShowInvalid();
 
@@ -156,27 +117,26 @@ internal sealed class CollectionsPage : Page
             x += invalidWidth + gap;
         }
 
-        var reviewButton = new Rect(x, 0, reviewWidth, 30);
-        if (Widgets.ButtonText(reviewButton, reviewLabel, active: reviewCount != 0))
+        var review = stacked ? new Rect(0, 0, halfWidth, 30) : new Rect(x, 0, reviewWidth, 30);
+        if (Widgets.ButtonText(review, reviewLabel, active: reviewCount != 0))
             CollectionsIntegration.OpenChanges(profile, profile.Change(selected) != null ? selected : 0);
 
-        TooltipHandler.TipRegion(reviewButton, "Review queued collection changes without changing Steam.");
-        x += reviewWidth + gap;
+        TooltipHandler.TipRegion(review, "Review queued collection changes without changing Steam.");
         if (showIgnored)
         {
-            var ignored = new Rect(x, 0, ignoredWidth, 30);
+            var ignored = stacked ? new Rect(showInvalid ? rowWidth + gap : 0, 36, rowWidth, 30)
+                : new Rect(x + reviewWidth + gap, 0, ignoredWidth, 30);
             if (Widgets.ButtonText(ignored, $"Ignored ({ignoredCount})"))
                 CollectionChangesDialog.OpenIgnored(profile);
 
             TooltipHandler.TipRegion(ignored, $"Manage {ignoredCount} always-ignored mods.");
-            x += ignoredWidth + gap;
         }
 
-        var addButton = new Rect(width - addWidth, 0, addWidth, 30);
-        if (Widgets.ButtonText(addButton, "+ Add collection"))
+        var add = stacked ? new Rect(halfWidth + gap, 0, halfWidth, 30) : new Rect(width - addWidth, 0, addWidth, 30);
+        if (Widgets.ButtonText(add, "+ Add collection"))
             Find.WindowStack.Add(new CollectionLookupDialog(profile, SelectLookupResult));
 
-        return 30;
+        return stacked && (showInvalid || showIgnored) ? 66 : 30;
     }
 
     private CollectionListEntry SelectedEntry()
@@ -245,9 +205,9 @@ internal sealed class CollectionsPage : Page
             else
                 Widgets.DrawHighlightIfMouseover(row);
 
-            var title = profile.Change(item.Id) == null ? item.Title : $"{item.Title} · Updated";
-            if (item.SuggestedBy != null)
-                title = CollectionProvenance.InlineText(title);
+            var title = CollectionProvenance.InlineText(item.Title);
+            if (profile.Change(item.Id) != null)
+                title += " · Updated";
 
             Widgets.Label(new Rect(7, row.y + 4, rowWidth - 14, 24), title.Truncate(rowWidth - 14));
             TooltipHandler.TipRegion(row, item.SuggestedBy is { } parent
@@ -299,7 +259,7 @@ internal sealed class CollectionsPage : Page
         }
 
         Text.Font = GameFont.Medium;
-        var titleText = item.SuggestedBy == null ? item.Title : CollectionProvenance.InlineText(item.Title);
+        var titleText = CollectionProvenance.InlineText(item.Title);
         var title = new Rect(rect.x, rect.y, rect.width, Text.CalcHeight(titleText, rect.width));
         Widgets.Label(title, titleText);
         Text.Font = GameFont.Small;

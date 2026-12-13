@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using FluentAssertions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -79,7 +80,7 @@ public sealed class CollectionPresetTests
     }
 
     [TestMethod]
-    public void LegacyStateMigratesOnceWithUnreviewedChangesAndIgnoreProvenanceIntact()
+    public void LegacyStateMigratesOnceWithUnreviewedChangesAndSourceFreeIgnores()
     {
         var before = new WorkshopCollection(101, "Original", [new(1, "Original mod", false, true)]);
         var after = before with { Title = "Current & More", Members = [new(2, "Current mod", false, true)] };
@@ -95,20 +96,22 @@ public sealed class CollectionPresetTests
         File.WriteAllText(legacyProfile, savedCollections);
         File.WriteAllText(legacyIgnored, savedIgnored);
 
-        var migrated = new CollectionProfile(profilePath);
+        var migrated = new CollectionProfile(profilePath, _ => Task.FromResult(after));
         migrated.Changes[101].Before.Members.Should().Equal(before.Members);
         migrated.Changes[101].After.Members.Should().Equal(after.Members);
-        migrated.IgnoredEntries().Should().Equal((2UL, "Current mod", after.Title));
+        migrated.IgnoredEntries().Should().Equal((2UL, "Current mod"));
+        XElement.Load(Path.ChangeExtension(profilePath, ".ignored.xml")).Elements("Mod")
+            .Should().ContainSingle().Which.HasElements.Should().BeFalse();
         File.ReadAllText(legacyProfile).Should().Be(savedCollections);
         File.ReadAllText(legacyIgnored).Should().Be(savedIgnored);
 
         File.WriteAllText(legacyProfile, "[]");
         File.WriteAllText(legacyIgnored, "[]");
-        var restarted = new CollectionProfile(profilePath);
+        var restarted = new CollectionProfile(profilePath, _ => Task.FromResult(after));
         restarted.Changes[101].After.Title.Should().Be(after.Title);
         restarted.Changes[101].Before.Title.Should().Be(before.Title);
         restarted.Entries.Should().Contain(entry => entry.Unfollowed && entry.Preview.Id == archived.Id);
-        restarted.IgnoredEntries().Should().Equal((2UL, "Current mod", after.Title));
+        restarted.IgnoredEntries().Should().Equal((2UL, "Current mod"));
     }
 
     private void WritePreset(string ids) => File.WriteAllText(presetPath,

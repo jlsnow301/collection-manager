@@ -23,18 +23,13 @@ internal sealed class AddonsPage(Page_ModsConfig page)
     private static readonly Func<Page_ModsConfig, (List<ModMetaData> Active, List<ModMetaData> Inactive)> NativeLists =
         AccessTools.DeclaredMethod(typeof(Page_ModsConfig), "ModListsInOrder", Type.EmptyTypes)
             .CreateDelegate<Func<Page_ModsConfig, (List<ModMetaData>, List<ModMetaData>)>>();
-    private static readonly AccessTools.FieldRef<Page_ModsConfig, string> NativeSearch = Field<string>("filter");
     private static readonly Func<ModMetaData, ulong> PublishedFileId = CollectionsIntegration.PublishedFileId;
-    private readonly AddonsListFilter activeFilter = new();
-    private readonly AddonsListFilter inactiveFilter = new();
     private readonly AddonsListProjectionCache<ModMetaData> activeProjection = new();
     private readonly AddonsListProjectionCache<ModMetaData> inactiveProjection = new();
-    private readonly List<ModMetaData> visibleActive = new();
-    private readonly List<ModMetaData> visibleInactive = new();
     private List<ModMetaData> nativeActive;
     private List<ModMetaData> nativeInactive;
     private IReadOnlyList<WorkshopCollection> followed;
-    private bool InactiveFiltered => inactiveFilter.Id != null;
+    private bool InactiveFiltered => inactiveProjection.Filter.Id != null;
     private bool projecting;
     private bool drawing;
     private bool hadProjection;
@@ -68,7 +63,9 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         Find.WindowStack.Add(new FloatMenu(options));
     }
 
-    private AddonsListFilter FilterFor(bool active) => active ? activeFilter : inactiveFilter;
+    private AddonsListProjectionCache<ModMetaData> ProjectionFor(bool active) => active ? activeProjection : inactiveProjection;
+
+    private AddonsListFilter FilterFor(bool active) => ProjectionFor(active).Filter;
 
     private void Choose(bool active, ulong? id)
     {
@@ -112,7 +109,11 @@ internal sealed class AddonsPage(Page_ModsConfig page)
         view.nativeActive = lists.Active;
         view.nativeInactive = lists.Inactive;
         view.drawing = true;
-        if (view.activeFilter.Id == null && !view.InactiveFiltered)
+        var installedVersion = CollectionsIntegration.InstalledVersion;
+        view.activeProjection.Update(lists.Active, installedVersion, PublishedFileId);
+        view.inactiveProjection.Update(lists.Inactive, installedVersion, PublishedFileId);
+
+        if (view.activeProjection.Filter.Id == null && !view.InactiveFiltered)
         {
             if (view.hadProjection)
             {
@@ -130,17 +131,6 @@ internal sealed class AddonsPage(Page_ModsConfig page)
 
             return lists;
         }
-
-        var activeOrder = (IReadOnlyList<ModMetaData>)ModsConfig.ActiveModsInLoadOrder;
-        var installedVersion = CollectionsIntegration.InstalledVersion;
-        var search = NativeSearch(page);
-        if (view.activeFilter.Id != null)
-            view.activeProjection.Update(view.activeFilter, lists.Active, activeOrder, view.visibleActive,
-                installedVersion, search, PublishedFileId);
-
-        if (view.InactiveFiltered)
-            view.inactiveProjection.Update(view.inactiveFilter, lists.Inactive, activeOrder, view.visibleInactive,
-                installedVersion, search, PublishedFileId);
 
         var selection = SelectedMods(page);
 
@@ -235,9 +225,11 @@ internal sealed class AddonsPage(Page_ModsConfig page)
             ? (view.VisibleList(active: true), view.VisibleList(active: false))
             : NativeLists(page);
 
-    private List<ModMetaData> VisibleList(bool active) => FilterFor(active).Id == null
-        ? active ? nativeActive : nativeInactive
-        : active ? visibleActive : visibleInactive;
+    private List<ModMetaData> VisibleList(bool active)
+    {
+        var projection = ProjectionFor(active);
+        return projection.Filter.Id == null ? NativeList(active) : projection.Visible;
+    }
 
     internal static (List<ModMetaData> Visible, List<ModMetaData> Native) DragLists(Page_ModsConfig page, bool active)
     {

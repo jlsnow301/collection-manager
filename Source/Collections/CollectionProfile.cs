@@ -2,129 +2,22 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
-using System.Text.Json;
 using System.Threading.Tasks;
 using static Collections.CollectionProfileStore;
 
 namespace Collections;
 
-internal readonly record struct ModChange(WorkshopMember Before, WorkshopMember After)
-{
-    internal WorkshopMember Mod => After ?? Before;
-    internal bool? Subscription => Before == null && After.Available ? true : After == null ? false : null;
-}
-
-internal readonly record struct ReviewDelta(ulong CollectionId, ModChange Change);
-
-internal sealed record ReviewMod(WorkshopMember Mod, ReviewDelta[] Deltas, bool? Subscription,
-    string Summary, string Protection);
-
-internal sealed record CollectionChange(WorkshopCollection Before, WorkshopCollection After,
-    IReadOnlyList<ModChange> Mods, int Added, int Removed, bool Reordered, bool NestedChanged)
-{
-    internal string Details { get; } = string.Join(" · ", Notes(Before, After, Reordered, NestedChanged));
-
-    private static IEnumerable<string> Notes(WorkshopCollection before, WorkshopCollection after, bool reordered, bool nestedChanged)
-    {
-        if (before.Title != after.Title) yield return $"Previously: {before.Title}";
-
-        if (reordered) yield return "Order changed";
-
-        if (nestedChanged) yield return "Nested collections changed";
-    }
-
-    internal static CollectionChange Between(WorkshopCollection before, WorkshopCollection after)
-    {
-        if (before.Title == after.Title && before.Members.AsSpan().SequenceEqual(after.Members))
-            return null;
-
-        var previous = Index(before.Members);
-        var current = Index(after.Members);
-        var mods = new List<ModChange>();
-        var added = 0;
-        var removed = 0;
-
-        foreach (var member in after.Members)
-        {
-            if (member.IsCollection)
-                continue;
-
-            var old = previous.GetValueOrDefault(Key(member));
-            if (old == member)
-                continue;
-
-            mods.Add(new(old, member));
-            if (old == null)
-                added++;
-        }
-
-        foreach (var member in before.Members)
-        {
-            if (member.IsCollection || current.ContainsKey(Key(member)))
-                continue;
-
-            mods.Add(new(member, null));
-            removed++;
-        }
-
-        var reordered = !before.Members.Select(Key).Where(current.ContainsKey)
-            .SequenceEqual(after.Members.Select(Key).Where(previous.ContainsKey));
-        var nestedChanged = !before.Members.Where(member => member.IsCollection)
-            .SequenceEqual(after.Members.Where(member => member.IsCollection));
-
-        return new(before, after, mods, added, removed, reordered, nestedChanged);
-    }
-
-    private static Dictionary<(ulong, bool), WorkshopMember> Index(WorkshopMember[] members)
-    {
-        var index = new Dictionary<(ulong, bool), WorkshopMember>(members.Length);
-
-        foreach (var member in members)
-            index[Key(member)] = member;
-
-        return index;
-    }
-
-    private static (ulong, bool) Key(WorkshopMember member) => (member.Id, member.IsCollection);
-}
-
 internal readonly record struct CollectionListEntry(ulong Id, string Title, WorkshopCollection Followed, WorkshopCollection SuggestedBy,
     WorkshopCollection Preview = null, bool Unfollowed = false);
 
-internal sealed class CollectionProfile
+internal sealed partial class CollectionProfile
 {
-    private sealed class Lookup(bool follow)
-    {
-        internal readonly bool Follow = follow;
-        internal volatile string Progress = "Checking the Steam Workshop…";
-        internal Task<WorkshopCollection> Task;
-        internal bool DiscardResult;
-    }
-
-    private const int MaxConcurrentLookups = 4;
-    private const int MaxPreviews = 100;
-    private const int MaxPreviewMemberBudget = 20000;
     private readonly string path;
     private readonly string ignoredPath;
     private readonly HashSet<ulong> ignored = new();
-    private readonly Dictionary<ulong, IgnoredSource> ignoredSources = new();
-    private readonly Func<ulong, Task<WorkshopCollection>> fetch;
-    private readonly Dictionary<ulong, Lookup> requests = new();
-    private readonly Queue<ulong> queuedRequests = new();
-    private readonly List<WorkshopCollection> previews = new();
     private readonly Dictionary<ulong, WorkshopCollection> collectionsById = new();
     private readonly Dictionary<ulong, WorkshopCollection> unfollowedById = new();
     private IReadOnlyList<CollectionListEntry> entries;
-    private ulong? selectedPreviewId;
-    private ulong? lookupPreviewId;
-    private readonly List<ulong> activeRequestIds = new(MaxConcurrentLookups);
-    private long previewMemberCount;
-    private readonly Dictionary<ulong, string> errors = new();
-    private readonly Dictionary<ulong, CollectionChange> changes = new();
-    private Dictionary<ulong, WorkshopCollection> reviewed = new();
-    private readonly HashSet<ReviewDelta> ignoredChanges = new();
-    internal int ReviewVersion { get; private set; }
     internal long IgnoreVersion { get; private set; }
     private WorkshopCollection[] collections = [];
     private WorkshopCollection[] unfollowed = [];
@@ -140,14 +33,15 @@ internal sealed class CollectionProfile
 
             collections = saved.Where(entry => !entry.Unfollowed).Select(entry => entry.Snapshot()).ToArray();
             unfollowed = saved.Where(entry => entry.Unfollowed).Select(entry => entry.Snapshot()).ToArray();
-            reviewed = saved.Where(entry => !entry.Unfollowed).ToDictionary(entry => entry.Id,
-                entry => entry.Reviewed == null ? entry.Snapshot() : entry.ReviewedSnapshot());
 
             foreach (var collection in collections)
                 collectionsById.Add(collection.Id, collection);
 
             foreach (var collection in unfollowed)
                 unfollowedById.Add(collection.Id, collection);
+
+            reviewed = saved.Where(entry => !entry.Unfollowed).ToDictionary(entry => entry.Id,
+                entry => entry.Reviewed == null ? collectionsById[entry.Id] : entry.ReviewedSnapshot());
 
             foreach (var collection in collections)
                 if (CollectionChange.Between(reviewed[collection.Id], collection) is { } change)
@@ -163,10 +57,7 @@ internal sealed class CollectionProfile
 
         try
         {
-            var saved = ReadIgnored(ignoredPath);
-            ignored.UnionWith(saved.Ids);
-            foreach (var source in saved.Sources)
-                ignoredSources.Add(source.Key, source.Value);
+            ignored.UnionWith(ReadIgnored(ignoredPath));
         }
         catch (FileNotFoundException)
         {
@@ -189,73 +80,50 @@ internal sealed class CollectionProfile
 
     internal IReadOnlyCollection<ulong> IgnoredMods => ignored;
 
-    internal bool SetIgnored(ulong id, bool value, WorkshopCollection source = null)
+    internal bool SetIgnored(ulong id, bool value)
     {
         if (IgnoreLoadError != null)
             return false;
 
-        var wasIgnored = ignored.Contains(id);
-        ignoredSources.TryGetValue(id, out var previousSource);
-        var nextSource = value && source is { Id: > 0, Title: not null }
-            ? new IgnoredSource(source.Id, source.Title)
-            : value ? previousSource : null;
-        if (wasIgnored == value && Equals(previousSource, nextSource))
+        if (!(value ? ignored.Add(id) : ignored.Remove(id)))
             return true;
-
-        if (value)
-            ignored.Add(id);
-        else
-            ignored.Remove(id);
-
-        if (nextSource == null)
-            ignoredSources.Remove(id);
-        else
-            ignoredSources[id] = nextSource;
 
         try
         {
-            SaveIgnored(ignoredPath, ignored, ignoredSources);
+            SaveIgnored(ignoredPath, ignored);
             IgnoreVersion++;
             ReviewVersion++;
-
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            if (wasIgnored)
-                ignored.Add(id);
-            else
+            if (value)
                 ignored.Remove(id);
-
-            if (previousSource == null)
-                ignoredSources.Remove(id);
             else
-                ignoredSources[id] = previousSource;
+                ignored.Add(id);
 
             return false;
         }
     }
 
-    internal IEnumerable<(ulong Id, string Title, string Source)> IgnoredEntries()
+    internal IEnumerable<(ulong Id, string Title)> IgnoredEntries()
     {
-        var titles = new Dictionary<ulong, string>();
+        if (ignored.Count == 0)
+            return [];
 
+        var titles = new Dictionary<ulong, string>(ignored.Count);
         foreach (var collection in collections)
             foreach (var member in collection.Members)
-                if (!member.IsCollection)
+                if (!member.IsCollection && ignored.Contains(member.Id))
                     titles.TryAdd(member.Id, member.Title);
 
         foreach (var change in changes.Values)
             foreach (var delta in change.Mods)
-                if (!delta.Mod.IsCollection)
+                if (ignored.Contains(delta.Mod.Id))
                     titles.TryAdd(delta.Mod.Id, delta.Mod.Title);
 
-        return ignored.Select(id => (
-                Id: id,
-                Title: titles.GetValueOrDefault(id),
-                Source: ignoredSources.GetValueOrDefault(id)?.Title))
-            .OrderBy(entry => entry.Source, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(entry => entry.Title, StringComparer.OrdinalIgnoreCase)
+        return ignored.Select(id => (Id: id, Title: titles.GetValueOrDefault(id)))
+            .OrderBy(entry => entry.Title, StringComparer.OrdinalIgnoreCase)
             .ThenBy(entry => entry.Id);
     }
 
@@ -267,150 +135,6 @@ internal sealed class CollectionProfile
     internal int UnfollowedCount => unfollowed.Length;
 
     internal WorkshopCollection GetUnfollowed(ulong id) => unfollowedById.GetValueOrDefault(id);
-
-    internal string Error(ulong id) => errors.GetValueOrDefault(id);
-
-    internal CollectionChange Change(ulong id) => changes.GetValueOrDefault(id);
-
-    internal IReadOnlyDictionary<ulong, CollectionChange> Changes => changes;
-
-    internal bool MarkReviewed(IReadOnlyList<WorkshopCollection> snapshots, bool all, out bool stale)
-    {
-        stale = false;
-        if (snapshots == null || snapshots.Count == 0 || all && snapshots.Count != changes.Count ||
-            !all && snapshots.Count != 1)
-        {
-            stale = true;
-
-            return false;
-        }
-
-        var baselines = new Dictionary<ulong, WorkshopCollection>(snapshots.Count);
-
-        foreach (var snapshot in snapshots)
-        {
-            if (snapshot == null || !changes.TryGetValue(snapshot.Id, out var change) ||
-                !ReferenceEquals(change.After, snapshot) || !ReferenceEquals(Get(snapshot.Id), snapshot) ||
-                !baselines.TryAdd(snapshot.Id, snapshot))
-            {
-                stale = true;
-
-                return false;
-            }
-        }
-
-        if (all && changes.Keys.Any(id => !baselines.ContainsKey(id)))
-        {
-            stale = true;
-
-            return false;
-        }
-
-        try
-        {
-            Save(collections, baselineOverrides: baselines);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-
-        foreach (var id in baselines.Keys)
-        {
-            changes.Remove(id);
-            ignoredChanges.RemoveWhere(delta => delta.CollectionId == id);
-        }
-
-        return true;
-    }
-
-    internal void SetChangeIgnored(ReviewMod row, bool value)
-    {
-        foreach (var delta in row.Deltas)
-        {
-            if (value)
-                ignoredChanges.Add(delta);
-            else
-                ignoredChanges.Remove(delta);
-        }
-
-        ReviewVersion++;
-    }
-
-    internal WorkshopMember FindReviewMod(ulong id)
-    {
-        foreach (var collection in collections)
-            foreach (var member in collection.Members)
-                if (!member.IsCollection && member.Id == id)
-                    return member;
-
-        foreach (var change in changes.Values)
-            foreach (var delta in change.Mods)
-                if (delta.Mod.Id == id)
-                    return delta.Mod;
-
-        return null;
-    }
-
-    internal IEnumerable<ReviewMod> ReviewMods(ulong collectionId = 0, bool dismissed = false)
-    {
-        var followedBy = new Dictionary<ulong, string>();
-
-        foreach (var collection in collections)
-            foreach (var member in collection.Members)
-                if (!member.IsCollection)
-                    followedBy.TryAdd(member.Id, collection.Title);
-
-        var deltas = changes.Where(entry => collectionId == 0 || entry.Key == collectionId)
-            .SelectMany(entry => entry.Value.Mods.Select(change => new ReviewDelta(entry.Key, change)))
-            .Where(delta => ignoredChanges.Contains(delta) == dismissed);
-
-        foreach (var group in deltas.GroupBy(delta => delta.Change.Mod.Id))
-        {
-            var entries = group.ToArray();
-            var added = entries.Any(delta => delta.Change.Before == null);
-            var removed = entries.Any(delta => delta.Change.After == null);
-            var mod = entries.FirstOrDefault(delta => delta.Change.After != null).Change.Mod ?? entries[0].Change.Mod;
-            var protection = removed ? followedBy.GetValueOrDefault(group.Key) : null;
-            bool? subscription = null;
-            if (!dismissed)
-            {
-                if (added && AllowsSubscription(group.Key) && entries.Any(delta => delta.Change.Subscription == true))
-                    subscription = true;
-                else if (!added && removed && protection == null)
-                    subscription = false;
-            }
-
-            var updated = entries.Any(delta => delta.Change.Before != null && delta.Change.After != null);
-            var summary = added && removed ? "+ Added · − Removed" : added ? "+ Added" : removed ? "− Removed" : "Updated";
-            if (updated && (added || removed))
-                summary += " · Updated";
-
-            yield return new(mod, entries, subscription, summary, protection);
-        }
-    }
-
-    internal bool IsChecking(ulong id) => requests.ContainsKey(id);
-
-    internal string Progress(ulong id) => requests.GetValueOrDefault(id)?.Progress;
-
-    internal WorkshopCollection Preview(ulong id) => previews.Find(entry => entry.Id == id);
-
-    internal void SetSelectedPreview(ulong? id) => selectedPreviewId = id;
-
-    internal void SetLookupPreview(ulong? id) => lookupPreviewId = id;
-
-    internal void Check(ulong id)
-    {
-        if (Get(id) == null && GetUnfollowed(id) == null && !previews.Exists(entry => entry.Id == id))
-            Start(id, follow: false);
-    }
-
-    internal void Recheck(ulong id)
-    {
-        if (Get(id) != null)
-            Start(id, follow: false);
-    }
 
     internal void FollowPreset(IEnumerable<ulong> ids)
     {
@@ -443,49 +167,14 @@ internal sealed class CollectionProfile
             else
             {
                 Save([.. collections, previews[preview]]);
-                previewMemberCount -= previews[preview].Members.Length;
-                previews.RemoveAt(preview);
+                RemovePreviewAt(preview);
             }
 
             errors.Remove(id);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            errors[id] = "Could not save the collection snapshot.";
-        }
-    }
-
-    private void Start(ulong id, bool follow)
-    {
-        if (LoadError != null || requests.ContainsKey(id))
-            return;
-
-        errors.Remove(id);
-        var lookup = new Lookup(follow) { Progress = "Waiting for a Workshop lookup…" };
-        requests.Add(id, lookup);
-        queuedRequests.Enqueue(id);
-        StartQueuedLookups();
-    }
-
-    private void StartQueuedLookups()
-    {
-        while (activeRequestIds.Count < MaxConcurrentLookups && queuedRequests.TryDequeue(out var id))
-        {
-            if (!requests.TryGetValue(id, out var lookup) || lookup.Task != null)
-                continue;
-
-            lookup.Progress = "Checking the Steam Workshop…";
-            try
-            {
-                lookup.Task = fetch == null
-                    ? WorkshopCollections.Fetch(id, progress => lookup.Progress = progress)
-                    : fetch(id);
-            }
-            catch (Exception exception)
-            {
-                lookup.Task = Task.FromException<WorkshopCollection>(exception);
-            }
-            activeRequestIds.Add(id);
+            errors[id] = SnapshotSaveError;
         }
     }
 
@@ -530,147 +219,6 @@ internal sealed class CollectionProfile
         return result;
     }
 
-    internal void Update()
-    {
-        if (requests.Count == 0)
-            return;
-
-        var hasCompleted = false;
-
-        foreach (var id in activeRequestIds)
-            if (requests[id].Task.IsCompleted)
-            {
-                hasCompleted = true;
-                break;
-            }
-
-        if (!hasCompleted)
-            return;
-
-        var completedResults = new List<(ulong Id, Lookup Lookup, WorkshopCollection Current, bool Tracked, bool Changed, CollectionChange Change)>(MaxConcurrentLookups);
-
-        for (var index = 0; index < activeRequestIds.Count; index++)
-        {
-            var id = activeRequestIds[index];
-            var lookup = requests[id];
-            if (!lookup.Task.IsCompleted)
-                continue;
-
-            activeRequestIds.RemoveAt(index--);
-            requests.Remove(id);
-            if (lookup.DiscardResult)
-            {
-                _ = lookup.Task.Exception;
-                continue;
-            }
-
-            try
-            {
-                var current = lookup.Task.GetAwaiter().GetResult();
-                if (current == null || current.Id != id)
-                    throw new InvalidDataException("Steam returned an unexpected Workshop collection.");
-
-                var previous = Get(id);
-                var changed = previous != null && !SameSnapshot(previous, current);
-                var change = changed ? CollectionChange.Between(reviewed[id], current) : null;
-                completedResults.Add((id, lookup, current, previous != null, changed, change));
-            }
-            catch (Exception exception) when (exception is InvalidDataException or OperationCanceledException or
-                HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or
-                FormatException or IOException or UnauthorizedAccessException)
-            {
-                errors[id] = exception switch
-                {
-                    InvalidDataException => exception.Message,
-                    OperationCanceledException => "The Workshop request timed out.",
-                    HttpRequestException => "Could not reach the Steam Workshop.",
-                    IOException or UnauthorizedAccessException => "Could not save the collection snapshot.",
-                    _ => "Steam returned invalid Workshop data."
-                };
-            }
-        }
-
-        var changedTracked = completedResults.Where(result => result.Tracked && result.Changed).ToArray();
-        var additions = completedResults.Where(result => !result.Tracked && result.Lookup.Follow).ToArray();
-        var persisted = changedTracked.Length != 0 || additions.Length != 0;
-        var saved = !persisted;
-        if (persisted)
-        {
-            var replacements = changedTracked.ToDictionary(result => result.Id, result => result.Current);
-            var next = new WorkshopCollection[collections.Length + additions.Length];
-
-            for (var index = 0; index < collections.Length; index++)
-                next[index] = replacements.GetValueOrDefault(collections[index].Id, collections[index]);
-
-            for (var index = 0; index < additions.Length; index++)
-                next[collections.Length + index] = additions[index].Current;
-
-            try
-            {
-                Save(next);
-                saved = true;
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                foreach (var result in changedTracked)
-                    errors[result.Id] = "Could not save the collection snapshot.";
-
-                foreach (var result in additions)
-                    errors[result.Id] = "Could not save the collection snapshot.";
-            }
-        }
-
-        if (saved)
-        {
-            foreach (var result in changedTracked)
-            {
-                if (ignoredChanges.Count != 0)
-                    ignoredChanges.RemoveWhere(delta => delta.CollectionId == result.Id &&
-                        (result.Change == null || !result.Change.Mods.Contains(delta.Change)));
-
-                if (result.Change == null)
-                    changes.Remove(result.Id);
-                else
-                    changes[result.Id] = result.Change;
-
-                errors.Remove(result.Id);
-            }
-
-            foreach (var result in additions)
-                errors.Remove(result.Id);
-        }
-
-        var addedPreview = false;
-
-        foreach (var result in completedResults.Where(result => !result.Tracked && !result.Lookup.Follow))
-        {
-            previews.Insert(0, result.Current);
-            previewMemberCount += result.Current.Members.Length;
-            TrimPreviews(result.Id);
-            errors.Remove(result.Id);
-            addedPreview = true;
-        }
-
-        if (addedPreview)
-            entries = null;
-
-        StartQueuedLookups();
-    }
-
-    private void TrimPreviews(ulong newestId)
-    {
-        while (previews.Count > MaxPreviews || previewMemberCount > MaxPreviewMemberBudget)
-        {
-            var index = previews.FindLastIndex(preview => preview.Id != selectedPreviewId &&
-                preview.Id != lookupPreviewId && preview.Id != newestId);
-            if (index < 0)
-                return;
-
-            previewMemberCount -= previews[index].Members.Length;
-            previews.RemoveAt(index);
-        }
-    }
-
     internal bool Unfollow(ulong id)
     {
         if (Get(id) is not { } collection)
@@ -679,18 +227,15 @@ internal sealed class CollectionProfile
         try
         {
             Save(collections.Where(entry => entry.Id != id).ToArray(), [.. unfollowed, collection]);
-            if (requests.TryGetValue(id, out var lookup))
-                lookup.DiscardResult = true;
-
-            changes.Remove(id);
-            ignoredChanges.RemoveWhere(delta => delta.CollectionId == id);
+            DiscardLookup(id);
+            SetReviewChange(id, null);
             errors.Remove(id);
 
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            errors[id] = "Could not save the collection snapshot.";
+            errors[id] = SnapshotSaveError;
 
             return false;
         }
@@ -703,9 +248,12 @@ internal sealed class CollectionProfile
         var nextReviewed = next.ToDictionary(entry => entry.Id, entry =>
             baselineOverrides?.GetValueOrDefault(entry.Id) ?? reviewed.GetValueOrDefault(entry.Id) ?? entry);
         SaveCollections(path, next.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members,
-                Reviewed: SameSnapshot(nextReviewed[entry.Id], entry) ? null
+                Reviewed: CollectionChange.SameSnapshot(nextReviewed[entry.Id], entry) ? null
                     : new(nextReviewed[entry.Id].Title, nextReviewed[entry.Id].Members)))
             .Concat(nextUnfollowed.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members, Unfollowed: true))));
+        if (!ReferenceEquals(collections, next))
+            followedModSources = null;
+
         collections = next;
         unfollowed = nextUnfollowed;
         collectionsById.Clear();
@@ -722,7 +270,4 @@ internal sealed class CollectionProfile
         entries = null;
         ReviewVersion++;
     }
-
-    private static bool SameSnapshot(WorkshopCollection left, WorkshopCollection right) => left.Id == right.Id &&
-        left.Title == right.Title && left.Members.AsSpan().SequenceEqual(right.Members);
 }
