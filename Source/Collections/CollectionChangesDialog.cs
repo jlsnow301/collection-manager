@@ -323,9 +323,8 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             }
 
             var id = mod.Mod.Id;
-            var enabled = !subscribe && IsEnabled(id);
-            var block = enabled ? "Enabled; manage in Addons" : CollectionsIntegration.SubscriptionBlock(profile, id, subscribe, online);
-            selection.Add(mod, block, enabled ? block : CollectionsIntegration.SubscriptionError(id) ?? block);
+            var block = CollectionsIntegration.SubscriptionBlock(profile, id, subscribe, online);
+            selection.Add(mod, block, CollectionsIntegration.SubscriptionError(id) ?? block);
         }
     }
 
@@ -410,15 +409,13 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         var queued = 0;
         foreach (var id in current.ConfirmedReviewRemovals(scope, confirmed))
         {
-            bool StillEligible() => current.CanDispatchReviewRemoval(id, IsEnabled(id));
-            if (StillEligible() && CollectionsIntegration.QueueSubscription(id, subscribe: false, current, stillEligible: StillEligible))
+            if (CollectionsIntegration.QueueSubscription(id, subscribe: false,
+                current, stillEligible: () => current.CanDispatchReviewRemoval(id)))
                 queued++;
         }
 
         ReportQueued(queued);
     }
-
-    private static bool IsEnabled(ulong id) => CollectionsIntegration.Installed(id)?.Active == true;
 
     private void ReportQueued(int queued)
     {

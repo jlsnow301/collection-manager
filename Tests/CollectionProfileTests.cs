@@ -211,7 +211,7 @@ public sealed class CollectionProfileTests
         profile.ReviewMods().Should().ContainSingle(row => row.Mod.Id == 4).Which.Subscription.Should().BeNull();
         Actions(profile).Should().Equal((3UL, false));
         profile.ConfirmedReviewRemovals(0, profile.ReviewDeltas().ToHashSet()).Should().BeEmpty();
-        profile.CanDispatchReviewRemoval(3, enabled: false).Should().BeFalse();
+        profile.CanDispatchReviewRemoval(3).Should().BeFalse();
     }
 
     [TestMethod]
@@ -657,8 +657,7 @@ public sealed class CollectionProfileTests
         profile.SetChangeIgnored(row, false);
         profile.MarkReviewed([profile.Get(Original.Id)], all: false, out _).Should().BeTrue();
         profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().BeEmpty();
-        profile.CanDispatchReviewRemoval(removed.Id, enabled: false).Should().BeTrue();
-        profile.CanDispatchReviewRemoval(removed.Id, enabled: true).Should().BeFalse();
+        profile.CanDispatchReviewRemoval(removed.Id).Should().BeTrue();
 
         latest = Original with { Members = [Mod(1), Mod(2), removed with { Title = "New name" }] };
         profile.Recheck(Original.Id);
@@ -682,18 +681,18 @@ public sealed class CollectionProfileTests
         profile.Update();
         var confirmed = profile.ReviewDeltas(Original.Id).ToHashSet();
         profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().Equal(removed.Id);
-        profile.CanDispatchReviewRemoval(removed.Id, enabled: false).Should().BeTrue();
+        profile.CanDispatchReviewRemoval(removed.Id).Should().BeTrue();
 
         profile.SetIgnored(removed.Id, true).Should().BeTrue();
         profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().BeEmpty();
-        profile.CanDispatchReviewRemoval(removed.Id, enabled: false).Should().BeFalse();
+        profile.CanDispatchReviewRemoval(removed.Id).Should().BeFalse();
         profile.SetIgnored(removed.Id, false).Should().BeTrue();
         profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().Equal(removed.Id);
 
         profile.Follow(second.Id);
         profile.Update();
         profile.ConfirmedReviewRemovals(Original.Id, confirmed).Should().BeEmpty();
-        profile.CanDispatchReviewRemoval(removed.Id, enabled: false).Should().BeFalse();
+        profile.CanDispatchReviewRemoval(removed.Id).Should().BeFalse();
     }
 
     [TestMethod]

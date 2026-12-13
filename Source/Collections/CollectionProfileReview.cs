@@ -115,8 +115,8 @@ internal sealed partial class CollectionProfile
                 yield return before.Id;
     }
 
-    internal bool CanDispatchReviewRemoval(ulong id, bool enabled) =>
-        !enabled && LoadError == null && AllowsSubscription(id) && !FollowedModSources.ContainsKey(id);
+    internal bool CanDispatchReviewRemoval(ulong id) =>
+        LoadError == null && AllowsSubscription(id) && !FollowedModSources.ContainsKey(id);
 
     private bool IsVisible(ReviewDelta delta, bool dismissed) =>
         !IsIgnored(delta.Change.Mod.Id) && ignoredChanges.Contains(delta) == dismissed;
