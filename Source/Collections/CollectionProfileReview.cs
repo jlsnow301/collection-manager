@@ -13,31 +13,71 @@ internal sealed record ReviewMod(WorkshopMember Mod, ReviewDelta[] Deltas, bool?
 internal sealed partial class CollectionProfile
 {
     private readonly Dictionary<ulong, CollectionChange> changes = new();
-    private Dictionary<ulong, WorkshopCollection> reviewed = new();
-    private readonly HashSet<ReviewDelta> ignoredChanges = new();
+    private readonly Dictionary<ulong, CollectionChange> visibleChanges = new();
+    private int visibleReviewVersion = -1;
 
     private Dictionary<ulong, string> followedModSources;
     internal int ReviewVersion { get; private set; }
-    internal CollectionChange Change(ulong id) => changes.GetValueOrDefault(id);
-    internal IReadOnlyDictionary<ulong, CollectionChange> Changes => changes;
+    internal CollectionChange Change(ulong id) => Changes.GetValueOrDefault(id);
+
+    internal IReadOnlyDictionary<ulong, CollectionChange> Changes
+    {
+        get
+        {
+            if (ignored.Count == 0)
+                return changes;
+
+            if (visibleReviewVersion == ReviewVersion)
+                return visibleChanges;
+
+            visibleChanges.Clear();
+            foreach (var (id, change) in changes)
+            {
+                var visibleCount = 0;
+                var added = 0;
+                foreach (var mod in change.Mods)
+                {
+                    if (!IsVisible(mod))
+                        continue;
+
+                    visibleCount++;
+                    if (mod.Before == null)
+                        added++;
+                }
+
+                if (visibleCount == 0 && change.Details.Length == 0)
+                    continue;
+
+                visibleChanges.Add(id, visibleCount == change.Mods.Count ? change : change with
+                {
+                    Mods = change.Mods.Where(IsVisible).ToArray(),
+                    Added = added
+                });
+            }
+
+            visibleReviewVersion = ReviewVersion;
+            return visibleChanges;
+        }
+    }
 
     internal bool MarkReviewed(IReadOnlyList<WorkshopCollection> snapshots, bool all, out bool stale)
     {
         stale = false;
-        if (snapshots == null || snapshots.Count == 0 || all && snapshots.Count != changes.Count ||
+        var visible = Changes;
+        if (snapshots == null || snapshots.Count == 0 || all && snapshots.Count != visible.Count ||
             !all && snapshots.Count != 1)
         {
             stale = true;
             return false;
         }
 
-        var baselines = new Dictionary<ulong, WorkshopCollection>(snapshots.Count);
+        var acknowledgments = new Dictionary<ulong, CollectionChange>(snapshots.Count);
 
         foreach (var snapshot in snapshots)
         {
-            if (snapshot == null || !changes.TryGetValue(snapshot.Id, out var change) ||
+            if (snapshot == null || !visible.TryGetValue(snapshot.Id, out var change) ||
                 !ReferenceEquals(change.After, snapshot) || !ReferenceEquals(Get(snapshot.Id), snapshot) ||
-                !baselines.TryAdd(snapshot.Id, snapshot))
+                !acknowledgments.TryAdd(snapshot.Id, null))
             {
                 stale = true;
                 return false;
@@ -46,30 +86,14 @@ internal sealed partial class CollectionProfile
 
         try
         {
-            Save(collections, baselineOverrides: baselines);
+            Save(collections, reviewUpdates: acknowledgments);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return false;
         }
 
-        foreach (var id in baselines.Keys)
-            SetReviewChange(id, null);
-
         return true;
-    }
-
-    internal void SetChangeIgnored(ReviewMod row, bool value)
-    {
-        foreach (var delta in row.Deltas)
-        {
-            if (value)
-                ignoredChanges.Add(delta);
-            else
-                ignoredChanges.Remove(delta);
-        }
-
-        ReviewVersion++;
     }
 
     internal IEnumerable<ReviewDelta> ReviewDeltas(ulong collectionId = 0)
@@ -90,16 +114,9 @@ internal sealed partial class CollectionProfile
 
     internal IEnumerable<ReviewMod> ReviewMods(ulong collectionId = 0)
     {
-        foreach (var group in ReviewDeltas(collectionId).Where(delta => IsVisible(delta, dismissed: false))
+        foreach (var group in ReviewDeltas(collectionId).Where(delta => IsVisible(delta.Change))
             .GroupBy(delta => delta.Change.Mod.Id))
-            yield return BuildReviewMod(group.ToArray(), dismissed: false);
-    }
-
-    internal IEnumerable<(ulong CollectionId, ReviewMod Mod)> DismissedReviewMods()
-    {
-        foreach (var group in ReviewDeltas().Where(delta => IsVisible(delta, dismissed: true))
-            .GroupBy(delta => (delta.CollectionId, delta.Change.Mod.Id)))
-            yield return (group.Key.CollectionId, BuildReviewMod(group.ToArray(), dismissed: true));
+            yield return BuildReviewMod(group.ToArray());
     }
 
     internal IEnumerable<ulong> ConfirmedReviewRemovals(ulong scope, IReadOnlySet<ReviewDelta> confirmed)
@@ -110,7 +127,7 @@ internal sealed partial class CollectionProfile
         HashSet<ulong> removals = null;
         foreach (var delta in ReviewDeltas(scope))
             if (delta.Change is { Before: { } before, After: null } && confirmed.Contains(delta) &&
-                IsVisible(delta, dismissed: false) && !FollowedModSources.ContainsKey(before.Id) &&
+                CanDispatchReviewRemoval(before.Id) &&
                 (removals ??= new()).Add(before.Id))
                 yield return before.Id;
     }
@@ -118,15 +135,16 @@ internal sealed partial class CollectionProfile
     internal bool CanDispatchReviewRemoval(ulong id) =>
         LoadError == null && AllowsSubscription(id) && !FollowedModSources.ContainsKey(id);
 
-    private bool IsVisible(ReviewDelta delta, bool dismissed) =>
-        !IsIgnored(delta.Change.Mod.Id) && ignoredChanges.Contains(delta) == dismissed;
+    private bool IsVisible(ModChange change) => change.After == null || !IsIgnored(change.Mod.Id);
 
-    private ReviewMod BuildReviewMod(ReviewDelta[] deltas, bool dismissed)
+    private ReviewMod BuildReviewMod(ReviewDelta[] deltas)
     {
         WorkshopMember mod = null;
         var added = false;
         var removed = false;
-        var updated = false;
+        var renamed = false;
+        var becameUnavailable = false;
+        var becameAvailable = false;
         var availableAddition = false;
 
         foreach (var delta in deltas)
@@ -141,25 +159,32 @@ internal sealed partial class CollectionProfile
             else if (change.After == null)
                 removed = true;
             else
-                updated = true;
+            {
+                renamed |= change.Before.Title != change.After.Title;
+                becameUnavailable |= change.Before.Available && !change.After.Available;
+                becameAvailable |= !change.Before.Available && change.After.Available;
+            }
         }
 
         mod ??= deltas[0].Change.Mod;
         var protection = removed ? FollowedModSources.GetValueOrDefault(mod.Id) : null;
         bool? subscription = null;
-        if (!dismissed)
-        {
-            if (availableAddition && AllowsSubscription(mod.Id))
-                subscription = true;
-            else if (!added && removed && protection == null)
-                subscription = false;
-        }
+        if (availableAddition && AllowsSubscription(mod.Id))
+            subscription = true;
+        else if (!added && removed && protection == null && !IsIgnored(mod.Id))
+            subscription = false;
 
-        var summary = added && removed ? "+ Added · − Removed" : added ? "+ Added" : removed ? "− Removed" : "Updated";
-        if (updated && (added || removed))
-            summary += " · Updated";
+        var summary = added && removed ? "+ Added · − Removed" : added ? "+ Added" : removed ? "− Removed" : "";
+        if (renamed)
+            Append("Renamed");
+        if (becameUnavailable)
+            Append("Now unavailable");
+        if (becameAvailable)
+            Append("Available again");
 
         return new(mod, deltas, subscription, summary, protection);
+
+        void Append(string label) => summary = summary.Length == 0 ? label : $"{summary} · {label}";
     }
 
     private Dictionary<ulong, string> FollowedModSources => followedModSources ??= IndexFollowedModSources();
@@ -173,23 +198,5 @@ internal sealed partial class CollectionProfile
                     followedBy.TryAdd(member.Id, collection.Title);
 
         return followedBy;
-    }
-
-    private void SetReviewChange(ulong id, CollectionChange change)
-    {
-        if (change == null)
-        {
-            changes.Remove(id);
-            if (ignoredChanges.Count != 0)
-                ignoredChanges.RemoveWhere(delta => delta.CollectionId == id);
-            return;
-        }
-
-        changes[id] = change;
-        if (ignoredChanges.Count != 0 && ignoredChanges.Any(delta => delta.CollectionId == id))
-        {
-            var current = change.Mods.ToHashSet();
-            ignoredChanges.RemoveWhere(delta => delta.CollectionId == id && !current.Contains(delta.Change));
-        }
     }
 }

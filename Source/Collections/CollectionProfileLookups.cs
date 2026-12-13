@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -97,7 +98,7 @@ internal sealed partial class CollectionProfile
 
     internal void Update()
     {
-        List<(WorkshopCollection Current, WorkshopCollection Previous, CollectionChange Change)> pending = null;
+        List<(WorkshopCollection Current, WorkshopCollection Previous)> pending = null;
         var additions = 0;
         var completed = false;
 
@@ -129,12 +130,11 @@ internal sealed partial class CollectionProfile
                     if (CollectionChange.SameSnapshot(previous, current))
                         continue;
 
-                    var change = CollectionChange.Between(reviewed[id], current);
-                    (pending ??= new(MaxConcurrentLookups)).Add((current, previous, change));
+                    (pending ??= new(MaxConcurrentLookups)).Add((current, previous));
                 }
                 else if (lookup.Follow)
                 {
-                    (pending ??= new(MaxConcurrentLookups)).Add((current, null, null));
+                    (pending ??= new(MaxConcurrentLookups)).Add((current, null));
                     additions++;
                 }
                 else
@@ -167,32 +167,63 @@ internal sealed partial class CollectionProfile
             StartQueuedLookups();
     }
 
+    private IReadOnlyList<WorkshopMember> PendingRemovals(CollectionChange previous, WorkshopCollection current)
+    {
+        if (previous == null || previous.PendingRemovals == null && (ignored.Count == 0 || previous.Added == 0))
+            return null;
+
+        HashSet<ulong> currentMods = null;
+        List<WorkshopMember> removed = null;
+        if (previous.PendingRemovals != null)
+            foreach (var member in previous.PendingRemovals)
+                KeepIfMissing(member);
+
+        if (ignored.Count != 0 && previous.Added != 0)
+            foreach (var change in previous.Mods)
+                if (change.Before == null && IsIgnored(change.Mod.Id))
+                    KeepIfMissing(change.Mod);
+
+        return removed;
+
+        void KeepIfMissing(WorkshopMember member)
+        {
+            currentMods ??= current.Members.Where(item => !item.IsCollection).Select(item => item.Id).ToHashSet();
+            if (!currentMods.Contains(member.Id))
+                (removed ??= new()).Add(member);
+        }
+    }
+
     private void SaveCompletedLookups(
-        List<(WorkshopCollection Current, WorkshopCollection Previous, CollectionChange Change)> pending, int additions)
+        List<(WorkshopCollection Current, WorkshopCollection Previous)> pending, int additions)
     {
         var next = new WorkshopCollection[collections.Length + additions];
         collections.CopyTo(next, 0);
         var append = collections.Length;
-        foreach (var (current, previous, _) in pending)
+        Dictionary<ulong, CollectionChange> updates = null;
+        foreach (var (current, previous) in pending)
+        {
             next[previous == null ? append++ : Array.IndexOf(collections, previous)] = current;
+            if (previous == null)
+                continue;
+
+            var change = changes.GetValueOrDefault(current.Id);
+            var baseline = change?.Before ?? previous;
+            (updates ??= new()).Add(current.Id, CollectionChange.Between(baseline, current, PendingRemovals(change, current)));
+        }
 
         try
         {
-            Save(next);
+            Save(next, reviewUpdates: updates);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            foreach (var (current, _, _) in pending)
+            foreach (var (current, _) in pending)
                 errors[current.Id] = SnapshotSaveError;
             return;
         }
 
-        foreach (var (current, previous, change) in pending)
-        {
-            if (previous != null)
-                SetReviewChange(current.Id, change);
+        foreach (var (current, _) in pending)
             errors.Remove(current.Id);
-        }
     }
 
     private void TrimPreviews(ulong newestId)

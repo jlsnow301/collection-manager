@@ -185,6 +185,9 @@ internal sealed class CollectionsPage : Page
         var rowCount = entries.Count + (unfollowedStart == entries.Count ? 0 : 1);
         var contentHeight = rowCount * rowHeight;
         var rowWidth = rect.width - 16;
+        const string reviewLabel = "Changes to review";
+        const string reviewBadge = " · " + reviewLabel;
+        float? badgeWidth = null;
         collectionsScroll.y = Math.Clamp(collectionsScroll.y, 0, Math.Max(0, contentHeight - rect.height));
         Widgets.BeginScrollView(rect, ref collectionsScroll, new Rect(0, 0, rowWidth, contentHeight));
         var first = (int)(collectionsScroll.y / rowHeight);
@@ -206,12 +209,22 @@ internal sealed class CollectionsPage : Page
                 Widgets.DrawHighlightIfMouseover(row);
 
             var title = CollectionProvenance.InlineText(item.Title);
+            var labelWidth = rowWidth - 14;
+            string label;
+            var tooltip = title;
             if (profile.Change(item.Id) != null)
-                title += " · Updated";
+            {
+                badgeWidth ??= MathF.Ceiling(Text.CalcSize(reviewBadge).x);
+                var titleWidth = labelWidth - badgeWidth.Value;
+                label = titleWidth > 0 ? title.Truncate(titleWidth) + reviewBadge : reviewLabel.Truncate(labelWidth);
+                tooltip += reviewBadge;
+            }
+            else
+                label = title.Truncate(labelWidth);
 
-            Widgets.Label(new Rect(7, row.y + 4, rowWidth - 14, 24), title.Truncate(rowWidth - 14));
+            Widgets.Label(new Rect(7, row.y + 4, labelWidth, 24), label);
             TooltipHandler.TipRegion(row, item.SuggestedBy is { } parent
-                ? $"{CollectionProvenance.Nested(parent, followed: true)}\n{title}" : title);
+                ? $"{CollectionProvenance.Nested(parent, followed: true)}\n{tooltip}" : tooltip);
             DrawCollectionMenu(row, item);
             if (Widgets.ButtonInvisible(row))
                 Select(item.Id);

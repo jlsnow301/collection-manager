@@ -30,13 +30,13 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     private readonly List<(ulong Id, string Title, string Added, string Removed, int AddedSquares, int RemovedSquares)> collections = new();
     private long installedVersion = -1;
     private long subscriptionVersion = -1;
+    private bool dispatchingSubscriptions;
     private bool eligibilityRefreshRequired;
     private long refreshAt;
     private bool steamOnline;
     private readonly List<(string Heading, ReviewMod Mod, ulong IgnoredId)> rows = new();
     private int renderedVersion = -1;
     private string feedback;
-    private ReviewMod undoIgnore;
 
     public override Vector2 InitialSize => new(Math.Min(940, UI.screenWidth - 24), Math.Min(650, UI.screenHeight - 24));
 
@@ -103,7 +103,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             ? profile.Changes.Values.Select(change => change.After).ToArray()
             : profile.Change(selected) is { } selectedChange ? [selectedChange.After] : [];
         collections.Clear();
-        collections.Add((0, $"All updated ({profile.Changes.Count})", null, null, 0, 0));
+        collections.Add((0, $"All changes ({profile.Changes.Count})", null, null, 0, 0));
 
         foreach (var (id, updated) in profile.Changes)
         {
@@ -142,24 +142,8 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
 
     private void BuildIgnoredRows()
     {
-        rows.Add(("Ignored changes · this session", null, 0));
-        var dismissed = profile.DismissedReviewMods().ToLookup(entry => entry.CollectionId, entry => entry.Mod);
-        if (dismissed.Count == 0)
-            rows.Add(("No ignored changes.", null, 0));
-        else
-        {
-            var groups = dismissed.Select(group => (Group: group, Title: profile.Change(group.Key)?.After.Title ?? "Unknown collection"));
-            foreach (var (group, title) in groups.OrderBy(entry => entry.Title, StringComparer.Ordinal).ThenBy(entry => entry.Group.Key))
-            {
-                rows.Add(($"From {CollectionProvenance.InlineText(title)} ({group.Key})", null, 0));
-                foreach (var mod in group)
-                    rows.Add((null, mod, 0));
-            }
-        }
-
-        rows.Add(("Always ignored mods", null, 0));
         if (profile.IgnoredMods.Count == 0)
-            rows.Add(("No mods are always ignored.", null, 0));
+            rows.Add(("No ignored mods.", null, 0));
         else
             foreach (var (id, title) in profile.IgnoredEntries())
                 rows.Add((CollectionProvenance.InlineText(title ?? "") is { Length: > 0 } name ? name : $"Workshop item {id}", null, id));
@@ -236,11 +220,11 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     private void DrawReview(Rect pane)
     {
         if (managingIgnored)
-            DrawLabel(new Rect(pane.x, pane.y, pane.width, 26), "Ignored changes and mods");
+            DrawLabel(new Rect(pane.x, pane.y, pane.width, 26), "Ignored mods");
         else
         {
             var all = selected == 0;
-            var scope = all ? $"All updated ({renderedSnapshots.Length})"
+            var scope = all ? $"All changes ({renderedSnapshots.Length})"
                 : profile.Change(selected) is { } change ? CollectionProvenance.InlineText(change.After.Title) : "Selected collection";
             var mark = new Rect(pane.xMax - 148, pane.y, 148, 26);
             DrawLabel(new Rect(pane.x, pane.y, Math.Max(0, pane.width - 156), 26), $"Review scope: {scope}");
@@ -282,8 +266,9 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             {
                 DrawLabel(new Rect(3, row.y + 10, row.width - (ignoredId == 0 ? 6 : 102), 26), heading);
                 WorkshopMenuOptions.OpenOnRightClick(row, ignoredId);
-                if (ignoredId != 0 && Widgets.ButtonText(new Rect(row.xMax - 93, row.y + 10, 93, 27), "Unignore"))
-                    UnignoreMod(ignoredId);
+                if (ignoredId != 0 && Widgets.ButtonText(new Rect(row.xMax - 93, row.y + 10, 93, 27), "Unignore",
+                    active: profile.IgnoreLoadError == null))
+                    SetIgnored(ignoredId, false);
             }
         }
 
@@ -295,8 +280,9 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         var now = Environment.TickCount64;
         var installedIndexVersion = CollectionsIntegration.InstalledVersion;
         var currentSubscriptionVersion = CollectionsIntegration.SubscriptionVersion;
+        var dispatching = CollectionsIntegration.QueuedSubscriptionCount != 0;
         var urgent = eligibilityRefreshRequired || online != steamOnline || installedIndexVersion != installedVersion
-            || currentSubscriptionVersion != subscriptionVersion;
+            || dispatching != dispatchingSubscriptions || !dispatching && currentSubscriptionVersion != subscriptionVersion;
         if (!urgent && now < refreshAt)
             return;
 
@@ -304,6 +290,7 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         steamOnline = online;
         installedVersion = installedIndexVersion;
         subscriptionVersion = currentSubscriptionVersion;
+        dispatchingSubscriptions = dispatching;
         eligibilityRefreshRequired = false;
         selection.ClearEligibility();
         if (managingIgnored)
@@ -316,7 +303,8 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
 
             if (mod.Subscription is not { } subscribe)
             {
-                var reason = !mod.Mod.Available ? "Unavailable"
+                var reason = !mod.Mod.Available && !mod.Deltas.Any(delta => delta.Change is { Before.Available: true, After.Available: false })
+                    ? "Unavailable"
                     : mod.Protection is { } collection ? $"Kept; still in {CollectionProvenance.InlineText(collection)}" : null;
                 selection.Add(mod, null, reason);
                 continue;
@@ -341,27 +329,27 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
             selection.SetChosen(mod, chosen);
         }
 
-        var status = state.Status == null ? mod.Summary : $"{mod.Summary} · {state.Status}";
+        var ignored = profile.IsIgnored(id);
+        var status = ignored ? $"{mod.Summary} · Ignored" : mod.Summary;
+        if (state.Status != null)
+            status += $" · {state.Status}";
         DrawLabel(new Rect(26, row.y + 1, row.width - 126, 22), CollectionProvenance.InlineText(mod.Mod.Title));
         var statusRect = new Rect(26, row.y + 23, row.width - 126, 22);
         CollectionWidgets.DrawStatus(statusRect, status);
         TooltipHandler.TipRegion(statusRect, status);
         var action = new Rect(row.xMax - 93, row.y + 10, 93, 27);
-        if (Widgets.ButtonText(action, managingIgnored ? "Restore" : "Hide change"))
-            IgnoreChange(mod, !managingIgnored);
+        if (Widgets.ButtonText(action, ignored ? "Unignore" : "Ignore", active: profile.IgnoreLoadError == null))
+            SetIgnored(id, !ignored);
 
-        if (!managingIgnored)
-            TooltipHandler.TipRegion(action, "Hide this mod’s changes in the current review scope for this session. Steam subscriptions are unchanged.");
+        TooltipHandler.TipRegion(action, ignored ? "Show future changes to this mod in all followed collections."
+            : "Hide additions and updates to this mod in all followed collections. Removals still appear. Steam subscriptions are unchanged.");
     }
 
     private void DrawFooter(Rect rect)
     {
         var y = rect.yMax - 65;
         if (feedback != null)
-            DrawLabel(new Rect(0, y, rect.width - 82, 26), feedback);
-
-        if (undoIgnore is { } ignored && Widgets.ButtonText(new Rect(rect.width - 76, y, 76, 26), "Undo"))
-            IgnoreChange(ignored, false);
+            DrawLabel(new Rect(0, y, rect.width, 26), feedback);
 
         var buttonWidth = Math.Min(172, (rect.width - 24) / 4);
         var button = new Rect(0, y + 31, buttonWidth, 30);
@@ -421,7 +409,6 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
     {
         feedback = queued == 0 ? "No Workshop requests queued. Check the mod rows for status."
             : $"Queued {queued} Workshop request(s). Check the mod rows for status.";
-        undoIgnore = null;
     }
 
     private void MarkReviewed()
@@ -440,28 +427,14 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
 
         selection.Acknowledge(acknowledged, profile.ReviewDeltas());
 
-        if (undoIgnore is { } undo)
-        {
-            var remaining = undo.Deltas.Where(delta => !acknowledged.Contains(delta)).ToArray();
-            undoIgnore = remaining.Length == 0 ? null : undo with { Deltas = remaining };
-        }
-
         feedback = scope == 0 ? "Marked all displayed collections reviewed. Steam was not changed."
             : "Marked this collection reviewed. Steam was not changed.";
     }
 
-    private void UnignoreMod(ulong id)
+    private void SetIgnored(ulong id, bool ignored)
     {
-        feedback = profile.SetIgnored(id, false) ? "Mod changes are no longer hidden." : "Could not save ignored mods.";
-        undoIgnore = null;
-    }
-
-    private void IgnoreChange(ReviewMod mod, bool ignored)
-    {
-        profile.SetChangeIgnored(mod, ignored);
-        undoIgnore = ignored ? mod : null;
-        var title = CollectionProvenance.InlineText(mod.Mod.Title);
-        feedback = ignored ? $"Ignored this change: {title}" : $"Restored change: {title}";
+        feedback = !profile.SetIgnored(id, ignored) ? "Could not save ignored mods."
+            : ignored ? "Mod ignored across all followed collections." : "Mod unignored.";
     }
 
     private void Select(ulong id, bool showIgnored = false)

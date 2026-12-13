@@ -14,6 +14,7 @@ internal sealed record CollectionChange(WorkshopCollection Before, WorkshopColle
     IReadOnlyList<ModChange> Mods, int Added, int Removed, bool Reordered, bool NestedChanged)
 {
     internal string Details { get; } = string.Join(" · ", Notes(Before, After, Reordered, NestedChanged));
+    internal IReadOnlyList<WorkshopMember> PendingRemovals { get; private init; }
 
     private static IEnumerable<string> Notes(WorkshopCollection before, WorkshopCollection after, bool reordered, bool nestedChanged)
     {
@@ -27,10 +28,17 @@ internal sealed record CollectionChange(WorkshopCollection Before, WorkshopColle
     internal static bool SameSnapshot(WorkshopCollection left, WorkshopCollection right) => left.Id == right.Id &&
         left.Title == right.Title && left.Members.AsSpan().SequenceEqual(right.Members);
 
-    internal static CollectionChange Between(WorkshopCollection before, WorkshopCollection after)
+    internal static CollectionChange Between(WorkshopCollection before, WorkshopCollection after,
+        IReadOnlyList<WorkshopMember> pendingRemovals = null)
     {
         if (SameSnapshot(before, after))
-            return null;
+        {
+            if (pendingRemovals == null)
+                return null;
+
+            return new(before, after, pendingRemovals.Select(member => new ModChange(member, null)).ToArray(),
+                0, pendingRemovals.Count, false, false) { PendingRemovals = pendingRemovals };
+        }
 
         var previous = Index(before.Members);
         var current = Index(after.Members);
@@ -60,12 +68,19 @@ internal sealed record CollectionChange(WorkshopCollection Before, WorkshopColle
             removed++;
         }
 
+        if (pendingRemovals != null)
+            foreach (var member in pendingRemovals)
+            {
+                mods.Add(new(member, null));
+                removed++;
+            }
+
         var reordered = !before.Members.Select(Key).Where(current.ContainsKey)
             .SequenceEqual(after.Members.Select(Key).Where(previous.ContainsKey));
         var nestedChanged = !before.Members.Where(member => member.IsCollection)
             .SequenceEqual(after.Members.Where(member => member.IsCollection));
 
-        return new(before, after, mods, added, removed, reordered, nestedChanged);
+        return new(before, after, mods, added, removed, reordered, nestedChanged) { PendingRemovals = pendingRemovals };
     }
 
     private static Dictionary<(ulong, bool), WorkshopMember> Index(WorkshopMember[] members)

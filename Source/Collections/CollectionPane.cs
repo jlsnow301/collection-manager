@@ -222,7 +222,7 @@ internal sealed class CollectionPane(CollectionProfile profile)
             var ignoreButton = new Rect(actionX, y + 8, 74, 26);
             TooltipHandler.TipRegion(ignoreButton, ignored
                 ? "Show this mod’s changes again across all followed collections."
-                : "Hide this mod’s changes across all followed collections. Steam subscriptions are unchanged.");
+                : "Hide additions and updates to this mod across all followed collections. Removals still appear. Steam subscriptions are unchanged.");
             if (Widgets.ButtonText(ignoreButton, ignored ? "Unignore" : "Ignore"))
             {
                 var saved = profile.SetIgnored(member.Id, !ignored);

@@ -40,12 +40,16 @@ internal sealed partial class CollectionProfile
             foreach (var collection in unfollowed)
                 unfollowedById.Add(collection.Id, collection);
 
-            reviewed = saved.Where(entry => !entry.Unfollowed).ToDictionary(entry => entry.Id,
-                entry => entry.Reviewed == null ? collectionsById[entry.Id] : entry.ReviewedSnapshot());
+            foreach (var entry in saved)
+            {
+                if (entry.Unfollowed || entry.Reviewed == null && entry.PendingRemovals == null)
+                    continue;
 
-            foreach (var collection in collections)
-                if (CollectionChange.Between(reviewed[collection.Id], collection) is { } change)
-                    changes.Add(collection.Id, change);
+                var current = collectionsById[entry.Id];
+                var baseline = entry.Reviewed == null ? current : entry.ReviewedSnapshot();
+                if (CollectionChange.Between(baseline, current, entry.PendingRemovals) is { } change)
+                    changes.Add(entry.Id, change);
+            }
         }
         catch (FileNotFoundException)
         {
@@ -228,7 +232,7 @@ internal sealed partial class CollectionProfile
         {
             Save(collections.Where(entry => entry.Id != id).ToArray(), [.. unfollowed, collection]);
             DiscardLookup(id);
-            SetReviewChange(id, null);
+            changes.Remove(id);
             errors.Remove(id);
 
             return true;
@@ -242,32 +246,48 @@ internal sealed partial class CollectionProfile
     }
 
     private void Save(WorkshopCollection[] next, WorkshopCollection[] nextUnfollowed = null,
-        IReadOnlyDictionary<ulong, WorkshopCollection> baselineOverrides = null)
+        IReadOnlyDictionary<ulong, CollectionChange> reviewUpdates = null)
     {
         nextUnfollowed ??= unfollowed;
-        var nextReviewed = next.ToDictionary(entry => entry.Id, entry =>
-            baselineOverrides?.GetValueOrDefault(entry.Id) ?? reviewed.GetValueOrDefault(entry.Id) ?? entry);
-        SaveCollections(path, next.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members,
-                Reviewed: CollectionChange.SameSnapshot(nextReviewed[entry.Id], entry) ? null
-                    : new(nextReviewed[entry.Id].Title, nextReviewed[entry.Id].Members)))
+        SaveCollections(path, next.Select(SavedFollowed)
             .Concat(nextUnfollowed.Select(entry => new SavedCollection(entry.Id, entry.Title, entry.Members, Unfollowed: true))));
         if (!ReferenceEquals(collections, next))
+        {
             followedModSources = null;
+            collections = next;
+            collectionsById.Clear();
+            foreach (var collection in collections)
+                collectionsById.Add(collection.Id, collection);
+            entries = null;
+        }
 
-        collections = next;
-        unfollowed = nextUnfollowed;
-        collectionsById.Clear();
+        if (!ReferenceEquals(unfollowed, nextUnfollowed))
+        {
+            unfollowed = nextUnfollowed;
+            unfollowedById.Clear();
+            foreach (var collection in unfollowed)
+                unfollowedById.Add(collection.Id, collection);
+            entries = null;
+        }
 
-        foreach (var collection in collections)
-            collectionsById.Add(collection.Id, collection);
+        if (reviewUpdates != null)
+            foreach (var (id, change) in reviewUpdates)
+                if (change == null)
+                    changes.Remove(id);
+                else
+                    changes[id] = change;
 
-        unfollowedById.Clear();
-
-        foreach (var collection in unfollowed)
-            unfollowedById.Add(collection.Id, collection);
-
-        reviewed = nextReviewed;
-        entries = null;
         ReviewVersion++;
+
+        SavedCollection SavedFollowed(WorkshopCollection entry)
+        {
+            var change = reviewUpdates != null && reviewUpdates.TryGetValue(entry.Id, out var update)
+                ? update : changes.GetValueOrDefault(entry.Id);
+            var baseline = change?.Before;
+            return new(entry.Id, entry.Title, entry.Members,
+                Reviewed: baseline == null || CollectionChange.SameSnapshot(baseline, entry) ? null
+                    : new(baseline.Title, baseline.Members),
+                PendingRemovals: change?.PendingRemovals);
+        }
     }
 }
