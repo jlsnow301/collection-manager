@@ -4,6 +4,7 @@
 
 - List the release assets before downloading a tool. Match the Windows architecture and the actual archive extension. If `unzip` is unavailable, extract ZIP files with Python’s `zipfile`.
 - If AWK rejects a pattern that matches Windows paths, use Python’s `re` with a raw string to avoid shell and AWK escaping conflicts.
+- For `dotnet format whitespace scripts/Compatibility/Compatibility.csproj --verify-no-changes`, set `$env:RimWorldPath` to the game install directory first. `dotnet format` rejects the MSBuild `-p:` option accepted by `dotnet build`.
 
 ## Isolated builds
 
@@ -24,3 +25,9 @@
 - Patch drawing helpers before their callers so the JIT can’t inline unpatched helpers that initialize Verse fonts.
 - If `Mouse.IsOver` triggers shader initialization, stub the input-blocked getter while retaining the installed hit test. Skip `FloatMenuOption.SetSizeMode` in the harness to avoid native font initialization.
 - To verify the last row of a virtualized collection list, scroll to the maximum for the current viewport. A fixed offset can miss the bottom when headers or toolbars change height.
+
+### Just Added What? header replay
+
+- When loading its legacy DLL offline, forward the required `UnityEngine.CoreModule` and `UnityEngine.TextRenderingModule` types to `UnityStubs` through assemblies with the original names. The .NET resolver rejects a differently named assembly.
+- Supply plain tooltip text and formatted translations. Intercept divider and highlight drawing before shader initialization. Run the fixture’s row-suppression prefix at `Priority.Last` so the mod’s highlight prefix runs first.
+- Record rectangles from both toolbar and header button adapters. Check for a 4px gap with new items under All, Mine, and a collection filter. Click **Mark all read** and verify the Disabled filter regains full width, as it should when the button is disabled or the mod is absent.

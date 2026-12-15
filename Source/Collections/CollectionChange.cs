@@ -37,7 +37,8 @@ internal sealed record CollectionChange(WorkshopCollection Before, WorkshopColle
                 return null;
 
             return new(before, after, pendingRemovals.Select(member => new ModChange(member, null)).ToArray(),
-                0, pendingRemovals.Count, false, false) { PendingRemovals = pendingRemovals };
+                0, pendingRemovals.Count, false, false)
+            { PendingRemovals = pendingRemovals };
         }
 
         var previous = Index(before.Members);

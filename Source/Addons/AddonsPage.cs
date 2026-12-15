@@ -47,6 +47,13 @@ internal sealed class AddonsPage(Page_ModsConfig page)
     {
         var view = Views.GetValue(page, static owner => new AddonsPage(owner));
         var filter = view.FilterFor(active);
+        if (!active && JustAddedWhatHeader.Visible)
+        {
+            if (view.InactiveFiltered)
+                JustAddedWhatHeader.Draw(area, view.nativeInactive);
+            area.width -= 124f;
+        }
+
         var label = $"{caption}: {filter.Label}".Truncate(area.width - 32);
         if (!Widgets.ButtonText(area, $"{label} ▾", active: !ReorderableWidget.Dragging))
             return;

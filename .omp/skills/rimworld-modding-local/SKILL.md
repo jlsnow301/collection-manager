@@ -9,6 +9,8 @@ This project targets RimWorld 1.7 (Waylith). Use the installed 1.7 assemblies as
 
 ## Windows API preflight
 
+Use Windows PowerShell (`powershell -NoProfile`) for installation and API probes; `pwsh` may be absent. From Bash, single-quote the entire `-Command` script. Build paths inside PowerShell with `Join-Path ${env:ProgramFiles(x86)} "Steam/steamapps/common/RimWorld"`. Pass paths and Steam library search patterns as variables so the shell cannot reinterpret spaces or regex pipes.
+
 Run an LF-normalized copy of `rwapi.sh` beside its extractor with `HOME` set and `RW_GAME_DLL` pointing to Waylith’s install-root `Assembly-CSharp.dll`. Check that `doctor` identifies that DLL and the extractor. Invoke the installed `ilspycmd.cmd` via PowerShell or Python. Specify a NuGet source when fetching tools. For offline patch smoke tests, use a temporary `net10.0` console project, not `dotnet run --file`, to avoid NativeAOT and linker package restores.
 
 ## Integrated verification handoff
