@@ -15,3 +15,7 @@ The ignore cutover’s first compile caught a remaining dialog undo assignment a
 The offline review dialog timing probe could not patch a method with locals using Harmony 2.3.3 on .NET 10: its MonoMod adapter tries to instantiate the abstract `LocalBuilder` type. Use newer Harmony in the throwaway probe; leave the mod’s compile-time reference unchanged.
 
 Reusable verification guidance lives in the [local RimWorld modding skill](.omp/skills/rimworld-modding-local/SKILL.md#references).
+
+An edit based on unnumbered source reads lacked anchors. Use numbered reads for patch targets. PowerShell Core (`pwsh`) was unavailable during the audit fixes. Use Windows PowerShell (`powershell -NoProfile`) for the installer and installed API probes.
+
+The existing whitespace issue at `CollectionChange.cs:40` also appears in the test project because it links the same file. For the compatibility project, set `RimWorldPath` in the environment; `dotnet format` rejects the MSBuild `-p:` option.

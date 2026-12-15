@@ -15,3 +15,11 @@ If RimWorld is already closed, pass its install folder explicitly:
 ```
 
 The script builds the mod in Release mode, copies `Collections.dll` into the existing `Mods/Collections/Assemblies` directory, and verifies the installed DLL's SHA-256 against the build. If the game is closed and no path is supplied, it only builds and leaves the DLL in the repository's `Assemblies` directory.
+
+## Check compatibility after a game update
+
+```powershell
+.\scripts\check-compatibility.ps1 -RimWorldPath '<RimWorld install directory>'
+```
+
+This builds Release and checks the installed game's Harmony targets, filtered reordering, subscription list refresh, and ignored-mod footer without launching RimWorld or installing anything. It uses a temporary configuration, simulated Steam responses and a separate .NET 10 Harmony runtime. It does not check live Steam or rendering.

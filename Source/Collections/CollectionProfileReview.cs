@@ -171,7 +171,7 @@ internal sealed partial class CollectionProfile
         bool? subscription = null;
         if (availableAddition && AllowsSubscription(mod.Id))
             subscription = true;
-        else if (!added && removed && protection == null && !IsIgnored(mod.Id))
+        else if (!added && removed && protection == null && AllowsSubscription(mod.Id))
             subscription = false;
 
         var summary = added && removed ? "+ Added · − Removed" : added ? "+ Added" : removed ? "− Removed" : "";

@@ -131,9 +131,6 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
 
             foreach (var mod in groups[id])
                 rows.Add((null, mod, 0));
-
-            if (selected != 0 && !groups.Contains(id) && change.Mods.Count != 0)
-                rows.Add(("No mod changes left in this view.", null, 0));
         }
 
         if (rows.Count == 0)
@@ -296,6 +293,9 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
         if (managingIgnored)
             return;
 
+        if (online)
+            CollectionsIntegration.RefreshSubscriptions(now);
+
         foreach (var (_, mod, _) in rows)
         {
             if (mod == null)
@@ -353,15 +353,9 @@ internal sealed class CollectionChangesDialog(CollectionProfile profile, ulong i
 
         var buttonWidth = Math.Min(172, (rect.width - 24) / 4);
         var button = new Rect(0, y + 31, buttonWidth, 30);
-        var managementLabel = managingIgnored && profile.Changes.Count == 0 ? "Close"
-            : managingIgnored ? "Back to changes" : "Manage ignored mods";
-        if (Widgets.ButtonText(button, managementLabel))
-        {
-            if (managingIgnored && profile.Changes.Count == 0)
-                Close();
-            else
-                Select(selected, !managingIgnored);
-        }
+        if ((!managingIgnored || profile.Changes.Count != 0) &&
+            Widgets.ButtonText(button, managingIgnored ? "Back to changes" : "Manage ignored mods"))
+            Select(selected, !managingIgnored);
 
         if (!managingIgnored)
         {

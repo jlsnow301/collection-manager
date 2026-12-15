@@ -16,6 +16,9 @@ namespace Collections;
 internal static class CollectionsIntegration
 {
     private static readonly Dictionary<ulong, ModMetaData> installed = new();
+    private static readonly HashSet<ulong> subscribedIds = new();
+    private static PublishedFileId_t[] subscribedItems = [];
+    private static long refreshSubscriptionsAt;
     private static readonly WorkshopModIdentity workshopIdentity = new();
     private static bool refreshingInstalledMods;
     private static readonly SubscriptionQueue<CollectionProfile> subscriptionQueue = new(
@@ -24,7 +27,7 @@ internal static class CollectionsIntegration
 
     static CollectionsIntegration()
     {
-        new Harmony("undefined.collections").PatchAll(typeof(CollectionsIntegration).Assembly);
+        new Harmony("shadowh4nd.collections").PatchAll(typeof(CollectionsIntegration).Assembly);
         RefreshInstalledMods();
     }
 
@@ -63,7 +66,23 @@ internal static class CollectionsIntegration
     internal static long InstalledVersion { get; private set; }
     internal static int QueuedSubscriptionCount => subscriptionQueue.Count;
 
-    internal static bool IsSubscribed(ulong id) => CanReadSteamState && IsSubscribed(ItemState(id));
+    internal static void RefreshSubscriptions(long now)
+    {
+        if (now < refreshSubscriptionsAt)
+            return;
+
+        var count = SteamUGC.GetNumSubscribedItems(true);
+        if (subscribedItems.Length < count)
+            subscribedItems = new PublishedFileId_t[count];
+
+        var received = count == 0 ? 0 : SteamUGC.GetSubscribedItems(subscribedItems, (uint)subscribedItems.Length, true);
+        subscribedIds.Clear();
+        for (var i = 0; i < received; i++)
+            subscribedIds.Add((ulong)subscribedItems[i]);
+        refreshSubscriptionsAt = now + 500;
+    }
+
+    internal static bool IsSubscribed(ulong id) => subscribedIds.Contains(id);
 
     internal static void ViewInSteam(ulong id) => SteamUtility.OpenWorkshopPage(new PublishedFileId_t(id));
 
@@ -121,7 +140,7 @@ internal static class CollectionsIntegration
         Func<bool> stillEligible = null) => subscriptionQueue.TryEnqueue(id, subscribe, current, started, stillEligible);
 
     private static void DispatchQueuedSubscription() => subscriptionQueue.Dispatch<SteamAPICall_t>(Environment.TickCount64,
-        static () => SteamOnline, IsSubscribed, StartRequest, TrackRequest, LogSubscriptionInterruption);
+        static () => SteamOnline, static id => IsSubscribed(ItemState(id)), StartRequest, TrackRequest, LogSubscriptionInterruption);
 
     private static SteamAPICall_t? StartRequest(SubscriptionRequest request)
     {

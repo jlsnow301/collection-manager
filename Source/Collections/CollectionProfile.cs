@@ -72,7 +72,7 @@ internal sealed partial class CollectionProfile
         }
 
         foreach (var collection in collections)
-            Recheck(collection.Id);
+            Start(collection.Id, follow: false, startup: true);
     }
 
     internal string LoadError { get; }

@@ -95,6 +95,24 @@ public sealed class WorkshopCollectionsTests
     }
 
     [TestMethod]
+    public async Task InvalidXmlTitleKeepsTheLastSavedCollection()
+    {
+        using var handler = new WorkshopReplyHandler("details-invalid-title.json");
+        using var client = new HttpClient(handler);
+        using var directory = new ProfileDirectory();
+        var saved = File.ReadAllBytes(directory.Path);
+        Task<WorkshopCollection> request = null;
+        var profile = new CollectionProfile(directory.Path, id => request = WorkshopCollections.Fetch(id, _ => { }, client));
+
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => request);
+        profile.Update();
+
+        profile.Error(Original.Id).Should().Contain("title");
+        profile.Get(Original.Id).Members.Should().Equal(Original.Members);
+        File.ReadAllBytes(directory.Path).Should().Equal(saved);
+    }
+
+    [TestMethod]
     public async Task LargeCollectionsFetchDetailsInHundredItemBatches()
     {
         using var handler = new ManyDetailsReplyHandler(205);

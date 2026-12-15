@@ -177,6 +177,54 @@ public sealed class SubscriptionQueueTests
         started.Should().Be(1);
     }
 
+    [TestMethod]
+    public void OutstandingRequestsLimitDispatchUntilAResultArrives()
+    {
+        var driver = new QueueDriver();
+        for (ulong id = 1; id <= 22; id++)
+            driver.Queue.TryEnqueue(id, true);
+
+        for (var now = 0; now <= 400; now += 100)
+            driver.Dispatch(now);
+
+        driver.Attempts.Should().HaveCount(20);
+        driver.Queue.Count.Should().Be(2);
+        driver.Queue.Complete(3, null);
+        driver.Dispatch(500);
+        driver.Attempts.Should().HaveCount(21).And.EndWith(21UL);
+        driver.Queue.Count.Should().Be(1);
+    }
+
+    [TestMethod]
+    public void TimeoutReconcilesBothActionsWithoutResendingAndReleasesCallbacks()
+    {
+        var driver = new QueueDriver();
+        driver.Subscribed.UnionWith([2, 4]);
+        for (ulong id = 1; id <= 6; id++)
+            driver.Queue.TryEnqueue(id, id != 2 && id != 4);
+
+        driver.Dispatch(0);
+        driver.Dispatch(100);
+        driver.Subscribed.Add(1);
+        driver.Subscribed.Remove(2);
+        driver.Dispatch(29999);
+        driver.Callbacks[1].Disposals.Should().Be(0);
+        driver.Dispatch(30000);
+        driver.Queue.Error(1).Should().BeNull();
+        driver.Queue.Error(2).Should().BeNull();
+        driver.Queue.Error(3).Should().Contain("timed out");
+        driver.Queue.Error(4).Should().Contain("timed out");
+        driver.Callbacks[1].Disposals.Should().Be(1);
+        driver.Callbacks[4].Disposals.Should().Be(1);
+        driver.Callbacks[6].Disposals.Should().Be(0);
+        driver.Online = false;
+        driver.Dispatch(30100);
+        driver.Callbacks[6].Disposals.Should().Be(1);
+        driver.Queue.Error(6).Should().Contain("timed out");
+        driver.Attempts.Should().Equal(1UL, 2UL, 3UL, 4UL, 5UL, 6UL);
+        driver.Queue.TryEnqueue(4, false).Should().BeTrue();
+    }
+
     private sealed class QueueDriver
     {
         internal QueueDriver() => Queue = new(0, static () => new object(), (_, id, _) => Blocked.Contains(id) ? "Installed" : null);

@@ -10,13 +10,14 @@ namespace Collections;
 
 internal sealed partial class CollectionProfile
 {
-    private sealed class Lookup(ulong id, bool follow)
+    private sealed class Lookup(ulong id, bool follow, bool startup)
     {
         internal readonly ulong Id = id;
         internal readonly bool Follow = follow;
         internal volatile string Progress = "Waiting for a Workshop lookup…";
         internal Task<WorkshopCollection> Task;
         internal bool DiscardResult;
+        internal readonly bool Startup = startup;
     }
 
     private const int MaxConcurrentLookups = 4;
@@ -32,6 +33,8 @@ internal sealed partial class CollectionProfile
     private ulong? selectedPreviewId;
     private ulong? lookupPreviewId;
     private long previewMemberCount;
+    private readonly List<(WorkshopCollection Current, WorkshopCollection Previous)> pending = new();
+    private long flushAt;
 
     internal string Error(ulong id) => errors.GetValueOrDefault(id);
     internal bool IsChecking(ulong id) => requests.ContainsKey(id);
@@ -51,13 +54,13 @@ internal sealed partial class CollectionProfile
             Start(id, follow: false);
     }
 
-    private void Start(ulong id, bool follow)
+    private void Start(ulong id, bool follow, bool startup = false)
     {
         if (LoadError != null || requests.ContainsKey(id))
             return;
 
         errors.Remove(id);
-        var lookup = new Lookup(id, follow);
+        var lookup = new Lookup(id, follow, startup);
         requests.Add(id, lookup);
         queuedRequests.Enqueue(lookup);
         StartQueuedLookups();
@@ -90,15 +93,17 @@ internal sealed partial class CollectionProfile
         if (!requests.TryGetValue(id, out var lookup))
             return;
 
-        if (lookup.Task == null)
+        if (lookup.Task == null || pending.RemoveAll(pair => pair.Current.Id == id) != 0)
             requests.Remove(id);
         else
             lookup.DiscardResult = true;
     }
 
-    internal void Update()
+    internal void Update() => Update(Environment.TickCount64);
+
+    internal void Update(long now)
     {
-        List<(WorkshopCollection Current, WorkshopCollection Previous)> pending = null;
+        var flush = false;
         var additions = 0;
         var completed = false;
 
@@ -130,11 +135,16 @@ internal sealed partial class CollectionProfile
                     if (CollectionChange.SameSnapshot(previous, current))
                         continue;
 
-                    (pending ??= new(MaxConcurrentLookups)).Add((current, previous));
+                    if (pending.Count == 0)
+                        flushAt = now + 250;
+                    flush |= !lookup.Startup;
+                    pending.Add((current, previous));
+                    requests.Add(id, lookup);
                 }
                 else if (lookup.Follow)
                 {
-                    (pending ??= new(MaxConcurrentLookups)).Add((current, null));
+                    pending.Add((current, null));
+                    flush = true;
                     additions++;
                 }
                 else
@@ -161,8 +171,13 @@ internal sealed partial class CollectionProfile
             }
         }
 
-        if (pending != null)
+        if (pending.Count != 0 && (flush || now >= flushAt || requests.Count == pending.Count))
+        {
+            foreach (var (current, _) in pending)
+                requests.Remove(current.Id);
             SaveCompletedLookups(pending, additions);
+            pending.Clear();
+        }
         if (completed)
             StartQueuedLookups();
     }

@@ -29,6 +29,9 @@ internal static class TitleScreenNotifications
 
                 yield return instruction;
             }
+
+            if (!replaced)
+                throw new System.InvalidOperationException("The native main menu option listing could not be located.");
         }
     }
 

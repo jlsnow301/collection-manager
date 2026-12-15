@@ -209,7 +209,7 @@ public sealed class CollectionProfileTests
         profile.AllowsSubscription(4).Should().BeFalse();
         profile.SetIgnored(4, true).Should().BeFalse();
         profile.ReviewMods().Should().ContainSingle(row => row.Mod.Id == 4).Which.Subscription.Should().BeNull();
-        Actions(profile).Should().Equal((3UL, false));
+        Actions(profile).Should().BeEmpty();
         profile.ConfirmedReviewRemovals(0, profile.ReviewDeltas().ToHashSet()).Should().BeEmpty();
         profile.CanDispatchReviewRemoval(3).Should().BeFalse();
     }
@@ -263,11 +263,47 @@ public sealed class CollectionProfileTests
         profile.Update();
 
         started.Take(startCount).Should().Equal(ids);
-        profile.Changes.Should().HaveCount(4);
+        profile.Changes.Should().BeEmpty();
         completions[4].SetResult(Snapshot(ids[4], $"Collection {ids[4]}"));
         completions[5].SetResult(Snapshot(ids[5], $"Collection {ids[5]}"));
         profile.Update();
         profile.Changes.Keys.Should().BeEquivalentTo(ids.Take(4));
+    }
+
+    [TestMethod]
+    public void StartupCoalescesAcrossFramesWithoutWaitingForASlowCollection()
+    {
+        SaveCollections(101, 102, 103);
+        var saved = File.ReadAllBytes(path);
+        var slow = new TaskCompletionSource<WorkshopCollection>();
+        var second = new TaskCompletionSource<WorkshopCollection>();
+        var profile = new CollectionProfile(path, id => id == 103 ? slow.Task :
+            id == 102 ? second.Task : Task.FromResult(Snapshot(id, "First")));
+        profile.Update(0);
+        second.SetResult(Snapshot(102, "Second"));
+        profile.Update(249);
+        File.ReadAllBytes(path).Should().Equal(saved);
+        profile.Changes.Should().BeEmpty();
+        profile.Update(250);
+        profile.Changes.Keys.Should().BeEquivalentTo(new ulong[] { 101, 102 });
+        var restarted = new CollectionProfile(path, _ => slow.Task);
+        restarted.Get(101).Title.Should().Be("First");
+        restarted.Get(102).Title.Should().Be("Second");
+        restarted.Get(103).Title.Should().Be("Collection 103");
+    }
+
+    [TestMethod]
+    public void UnfollowDiscardsACompletedButUnpublishedStartupRefresh()
+    {
+        SaveCollections(101, 102);
+        var slow = new TaskCompletionSource<WorkshopCollection>();
+        var profile = new CollectionProfile(path, id => id == 102 ? slow.Task : Task.FromResult(Snapshot(id, "Changed")));
+        profile.Update(0);
+        profile.Unfollow(101).Should().BeTrue();
+        profile.Follow(101);
+        profile.Update(250);
+        profile.Get(101).Title.Should().Be("Collection 101");
+        profile.IsChecking(101).Should().BeFalse();
     }
 
     [TestMethod]

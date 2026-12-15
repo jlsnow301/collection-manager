@@ -10,12 +10,15 @@ internal sealed class SubscriptionQueue<TContext>(long firstDispatchAt, Func<TCo
 
     private const int AttemptsPerDispatch = 5;
     private const int DispatchIntervalMs = 100;
+    private const int MaxPending = 20;
+    private const int RequestTimeoutMs = 30000;
 
     private readonly Queue<Request> queued = new();
     private readonly Dictionary<ulong, bool> queuedActions = new();
-    private readonly Dictionary<ulong, (bool Subscribe, IDisposable Callback)> pending = new();
+    private readonly Dictionary<ulong, (bool Subscribe, IDisposable Callback, long Deadline)> pending = new();
     private readonly Dictionary<ulong, string> errors = new();
-    private long nextDispatchAt = firstDispatchAt;
+    private long lastDispatchAt = firstDispatchAt - DispatchIntervalMs;
+    private long nextExpiry = long.MaxValue;
     private bool interruptionLogged;
 
     internal int Count => queued.Count;
@@ -46,17 +49,31 @@ internal sealed class SubscriptionQueue<TContext>(long firstDispatchAt, Func<TCo
     internal void Dispatch<TCall>(long now, Func<bool> isOnline, Func<ulong, bool> isSubscribed,
         Func<Request, TCall?> start, Action<Request, TCall> track, Action<ulong, string> logInterruption) where TCall : struct
     {
+        if (now >= nextExpiry)
+        {
+            nextExpiry = long.MaxValue;
+            var online = isOnline();
+            foreach (var (id, request) in pending)
+            {
+                if (request.Deadline > now)
+                    nextExpiry = Math.Min(nextExpiry, request.Deadline);
+                else
+                    Complete(id, online && isSubscribed(id) == request.Subscribe
+                        ? null : "Steam request timed out. Check your subscriptions before retrying.");
+            }
+        }
+
         if (queued.Count == 0)
         {
             interruptionLogged = false;
             return;
         }
 
-        if (now < nextDispatchAt)
+        if (now < lastDispatchAt + DispatchIntervalMs)
             return;
 
-        nextDispatchAt = now + DispatchIntervalMs;
-        for (var attempt = 0; attempt < AttemptsPerDispatch && queued.TryPeek(out var request); attempt++)
+        lastDispatchAt = now;
+        for (var attempt = 0; attempt < AttemptsPerDispatch && pending.Count < MaxPending && queued.TryPeek(out var request); attempt++)
         {
             if (!isOnline())
             {
@@ -107,12 +124,19 @@ internal sealed class SubscriptionQueue<TContext>(long firstDispatchAt, Func<TCo
         }
     }
 
-    internal void Track(ulong id, bool subscribe, IDisposable callback) => pending.Add(id, (subscribe, callback));
+    internal void Track(ulong id, bool subscribe, IDisposable callback)
+    {
+        var deadline = lastDispatchAt + RequestTimeoutMs;
+        pending.Add(id, (subscribe, callback, deadline));
+        nextExpiry = Math.Min(nextExpiry, deadline);
+    }
 
     internal void Complete(ulong id, string error)
     {
-        if (pending.Remove(id, out var request))
-            request.Callback.Dispose();
+        if (!pending.Remove(id, out var request))
+            return;
+
+        request.Callback.Dispose();
 
         if (error != null)
             errors[id] = error;

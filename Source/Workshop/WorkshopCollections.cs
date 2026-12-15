@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
 
 namespace Collections;
 
@@ -107,6 +108,17 @@ internal static class WorkshopCollections
                     IsNumber(row, "consumer_app_id", RimWorldApp) &&
                     (IsNumber(row, "visibility", 0) || IsNumber(row, "visibility", 3)) && IsNumber(row, "banned", 0);
                 var title = row.TryGetProperty("title", out var value) ? value.GetString() : null;
+                if (title != null)
+                {
+                    try
+                    {
+                        XmlConvert.VerifyXmlChars(title);
+                    }
+                    catch (XmlException error)
+                    {
+                        throw new InvalidDataException("Steam returned a title that cannot be saved in XML.", error);
+                    }
+                }
                 if (!batch.Contains(returnedId) || !details.TryAdd(returnedId, (title ?? $"Workshop item {returnedId}", available)))
                     throw new InvalidDataException("Steam returned unexpected Workshop details.");
             }

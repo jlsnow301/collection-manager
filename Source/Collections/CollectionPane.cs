@@ -324,6 +324,9 @@ internal sealed class CollectionPane(CollectionProfile profile)
         if (collection == null)
             return;
 
+        if (canRead)
+            CollectionsIntegration.RefreshSubscriptions(now);
+
         subscriptions.ClearEligibility();
         hiddenSelected = null;
         var total = 0;
