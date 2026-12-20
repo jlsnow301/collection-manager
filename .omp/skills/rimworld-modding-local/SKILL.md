@@ -19,13 +19,13 @@ Build Release against the game reference declared in `Source/Collections.csproj`
 
 For offline replays, record which game-owned state the fixture supplies and which native behavior it replaces. For the Mods-page Workshop scope, seed `WorkshopItems.subbedItems` with `WorkshopItem_Mod` entries whose IDs and roots match the mod rows, then call `ModLister.RebuildModList` with the production postfix active. Seeding mod rows alone does not exercise Workshop identity.
 
-Record first-pass failures caused by an API-reference mismatch or missing fixture state separately from product defects. At the next audit, count recurrences in those two categories across five terminal slices; report how many slices were observed if fewer are available.
+Record first-pass failures caused by an API-reference mismatch or missing fixture state separately from product defects.
 
 ## Harmony verification
 
 For every new or changed patch, confirm the declaring type and exact parameter list against the installed build. Follow forwarded types to their defining DLL.
 
-Before running an offline patch smoke test, list the distinct expected targets from the current mod source, identified by declaring type, method, and parameter types. Expand multi-target patches such as `TargetMethods()` and include only targets in the smoke test’s stated scope. Compare that list with the targets Harmony reports for the mod’s patch owner, excluding harness patches. Report missing and unexpected targets, not just totals. Record first-pass discrepancies caused solely by stale expectations separately from missing patches, and count recurrences at the next ledger-backed audit.
+Before running an offline patch smoke test, list the distinct expected targets from the current mod source, identified by declaring type, method, and parameter types. Expand multi-target patches such as `TargetMethods()` and include only targets in the smoke test’s stated scope. Compare that list with the targets Harmony reports for the mod’s patch owner, excluding harness patches. Report missing and unexpected targets, not just totals. Record first-pass discrepancies caused solely by stale expectations separately from missing patches.
 
 For offline smoke tests, use a .NET 10-compatible Harmony runtime and record the version and path of the loaded `0Harmony` assembly. Verify the harness by applying an intended target with method locals when one is in scope; Harmony 2.3.3’s backend can fail on such methods under .NET 10. Report runtime incompatibility as a blocked harness, not a failed mod patch. Once the harness works, apply the patch set offline and report applied versus expected targets separately from in-game behavior.
 
