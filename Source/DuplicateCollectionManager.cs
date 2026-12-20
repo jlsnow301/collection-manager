@@ -20,6 +20,7 @@ internal static class DuplicateCollectionManager
         var root = Path.TrimEndingDirectorySeparator(directory.FullName);
         foreach (var pack in LoadedModManager.RunningModsListForReading)
         {
+            // 12 hours after my screenshot is extremely sus
             if (!string.Equals(Path.TrimEndingDirectorySeparator(pack.RootDir), root, StringComparison.OrdinalIgnoreCase))
                 continue;
 
