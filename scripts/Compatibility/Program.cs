@@ -64,6 +64,7 @@ internal static class Program
         fixture.CheckReorder(mod);
         fixture.CheckSubscriptions(integration);
         fixture.CheckIgnoredFooter(mod, integration);
+        ActivationChecks.Run(mod, fixture);
     }
 
     internal static MethodInfo Method(Type type, string name, params Type[] parameters) =>

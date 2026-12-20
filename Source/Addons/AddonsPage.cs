@@ -40,6 +40,18 @@ internal sealed class AddonsPage(Page_ModsConfig page)
     private static AccessTools.FieldRef<Page_ModsConfig, T> Field<T>(string name) =>
         AccessTools.FieldRefAccess<Page_ModsConfig, T>(name);
 
+    internal static void ShowAll(Page_ModsConfig page)
+    {
+        Views.Remove(page);
+        Field<QuickSearchWidget>("quickSearchWidget")(page).Reset();
+        Field<string>("filter")(page) = "";
+        Field<bool>("modListsDirty")(page) = true;
+        Field<Dictionary<string, string>>("truncatedStringCache")(page).Clear();
+        ActiveScroll(page) = InactiveScroll(page) = default;
+        SelectedMods(page).Clear();
+        SelectionIndex(page) = SelectionGroup(page) = -1;
+    }
+
     private static bool Projecting(Page_ModsConfig page) =>
         Views.TryGetValue(page, out var view) && view.projecting;
 

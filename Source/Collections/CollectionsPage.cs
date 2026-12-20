@@ -298,9 +298,23 @@ internal sealed class CollectionsPage : Page
         var y = title.yMax + 6;
         var actionWidth = following || retry ? 174 : 82;
         var actionX = rect.xMax - actionWidth;
-        var overview = new Rect(rect.x, y + 3, actionX - rect.x - 8, 24);
+        var overviewWidth = actionX - rect.x - (collection == null ? 8 : 144);
+        var stacked = overviewWidth < 170;
+        var overview = new Rect(rect.x, y + 3, stacked ? rect.width : overviewWidth, 24);
         Widgets.Label(overview, summary.Truncate(overview.width));
         TooltipHandler.TipRegion(overview, collection != null && suggestion != null ? $"{suggestion}\n{summary}" : summary);
+        if (stacked)
+            y += 28;
+        if (collection != null)
+        {
+            var enable = new Rect(actionX - 136, y, 128, 28);
+            if (Widgets.ButtonText(enable, "Enable mods ▾", active: !checking && profile.IgnoreLoadError == null))
+                Find.WindowStack.Add(new FloatMenu([
+                    new FloatMenuOption("Enable collection mods", () => PreviewActivation(collection, false)),
+                    new FloatMenuOption("Enable only this collection…", () => PreviewActivation(collection, true))
+                ]));
+            TooltipHandler.TipRegion(enable, profile.IgnoreLoadError ?? "Preview changes for the whole collection, regardless of search or filters. Nested collections are separate.");
+        }
         if (following)
         {
             if (Widgets.ButtonText(new Rect(actionX, y, 90, 28), "Unfollow"))
@@ -326,6 +340,23 @@ internal sealed class CollectionsPage : Page
         y += 6;
         if (collection != null && y < rect.yMax && pane.Draw(new Rect(rect.x, y, rect.width, rect.yMax - y)) is > 0 and var nestedId)
             Select(nestedId);
+    }
+
+    private void PreviewActivation(WorkshopCollection collection, bool only)
+    {
+        var ignoreVersion = profile.IgnoreVersion;
+        var plan = new CollectionActivation(collection, only, profile.IsIgnored);
+        Find.WindowStack.Add(new CollectionActivationDialog(collection, only, plan, () =>
+        {
+            var current = SelectedEntry();
+            if (!IsOpen || !modsPage.IsOpen || !ReferenceEquals(collection, current.Followed ?? current.Preview)
+                || profile.IgnoreVersion != ignoreVersion || profile.IgnoreLoadError != null || !plan.TryApply())
+                return false;
+
+            AddonsPage.ShowAll(modsPage);
+            Close();
+            return true;
+        }));
     }
 
     private static float DrawDetailLine(Rect rect, float y, string text)

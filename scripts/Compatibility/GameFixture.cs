@@ -85,35 +85,9 @@ internal sealed class GameFixture : IDisposable
 
     internal void CheckReorder(Assembly mod)
     {
-        List<ModMetaData> rows = [];
-        List<WorkshopItem> workshop = [];
-        for (ulong id = 1; id <= 5; id++)
-        {
-            var item = (ModMetaData)RuntimeHelpers.GetUninitializedObject(typeof(ModMetaData));
-            var meta = Activator.CreateInstance(AccessTools.Inner(typeof(ModMetaData), "ModMetaDataInternal"), nonPublic: true);
-            var package = $"fixture.mod{id}";
-            item.packageIdLowerCase = package;
-            item.enabled = true;
-            var root = new DirectoryInfo(Path.Combine(Config.FullName, id.ToString()));
-            Set(meta, "name", package);
-            Set(meta, "packageId", package);
-            Set(item, "meta", meta);
-            Set(item, "rootDirInt", root);
-            Set(item, "source", ContentSource.SteamWorkshop);
-            var sub = (WorkshopItem_Mod)RuntimeHelpers.GetUninitializedObject(typeof(WorkshopItem_Mod));
-            Set(sub, "directoryInt", root);
-            Set(sub, "pfidInt", new PublishedFileId_t(id));
-            workshop.Add(sub);
-            rows.Add(item);
-        }
-        var byId = rows.ToDictionary(row => row.PackageId, row => new List<ModMetaData> { row });
-        AccessTools.Field(typeof(ModLister), "mods").SetValue(null, rows);
-        AccessTools.Field(typeof(ModLister), "modsByPackageId").SetValue(null, byId);
-        AccessTools.Field(typeof(ModLister), "modsByPackageIdIgnorePostfix").SetValue(null, byId);
-        AccessTools.Field(typeof(WorkshopItems), "subbedItems").SetValue(null, workshop);
+        var rows = InstallMods(Enumerable.Range(1, 5).Select(id => $"fixture.mod{id}"));
         foreach (var row in rows)
             row.Active = true;
-        ModLister.RebuildModList();
         var page = new Page_ModsConfig();
         var type = mod.GetType("Collections.AddonsPage", true);
         var lists = (rows, new List<ModMetaData>());
@@ -137,6 +111,49 @@ internal sealed class GameFixture : IDisposable
         if (!ModsConfig.ActiveModsInLoadOrder.SequenceEqual(new[] { rows[4], rows[0], rows[1], rows[2], rows[3] }))
             throw new InvalidOperationException("Filtered drag moved the wrong mod.");
         Console.WriteLine("PASS installed onReorderedAction and ModsConfig.TryReorder, two hidden rows.");
+    }
+
+    internal static List<ModMetaData> InstallMods(IEnumerable<string> packages)
+    {
+        List<ModMetaData> rows = [];
+        List<WorkshopItem> workshop = [];
+        foreach (var package in packages)
+        {
+            var item = (ModMetaData)RuntimeHelpers.GetUninitializedObject(typeof(ModMetaData));
+            var meta = Activator.CreateInstance(AccessTools.Inner(typeof(ModMetaData), "ModMetaDataInternal"), nonPublic: true);
+            var id = (ulong)rows.Count + 1;
+            item.packageIdLowerCase = package;
+            item.enabled = true;
+            var root = new DirectoryInfo(Path.Combine(Config.FullName, id.ToString()));
+            Set(meta, "name", package);
+            Set(meta, "packageId", package);
+            Set(item, "meta", meta);
+            Set(item, "rootDirInt", root);
+            Set(item, "source", package.StartsWith("ludeon.") ? ContentSource.OfficialModsFolder : ContentSource.SteamWorkshop);
+            var sub = (WorkshopItem_Mod)RuntimeHelpers.GetUninitializedObject(typeof(WorkshopItem_Mod));
+            Set(sub, "directoryInt", root);
+            Set(sub, "pfidInt", new PublishedFileId_t(id));
+            workshop.Add(sub);
+            rows.Add(item);
+        }
+        var byId = rows.ToDictionary(row => row.PackageId, row => new List<ModMetaData> { row });
+        AccessTools.Field(typeof(ModLister), "mods").SetValue(null, rows);
+        AccessTools.Field(typeof(ModLister), "modsByPackageId").SetValue(null, byId);
+        AccessTools.Field(typeof(ModLister), "modsByPackageIdIgnorePostfix").SetValue(null, byId);
+        AccessTools.Field(typeof(WorkshopItems), "subbedItems").SetValue(null, workshop);
+        ModsConfig.SetActiveToList([]);
+        ModLister.RebuildModList();
+        return rows;
+    }
+
+    internal void CheckPreview(object dialog)
+    {
+        Prefix(Method(typeof(Widgets), "BeginScrollView", typeof(Rect), typeof(Vector2).MakeByRefType(), typeof(Rect), typeof(bool)));
+        Prefix(Method(typeof(Widgets), "EndScrollView"));
+        Buttons.Clear();
+        Method(dialog.GetType(), "DrawGroups", typeof(Rect)).Invoke(dialog, [new Rect(0, 0, 600, 260)]);
+        if (!Buttons.SequenceEqual(["+ Enable (2)", "+ Disable (1)", "+ Keep enabled outside selection (5)", "+ Skipped (3)"]))
+            throw new InvalidOperationException($"Unexpected preview: {string.Join(", ", Buttons)}");
     }
 
     private static void Set(object target, string name, object value) => AccessTools.Field(target.GetType(), name).SetValue(target, value);
