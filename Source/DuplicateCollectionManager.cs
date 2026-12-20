@@ -1,18 +1,26 @@
 using System;
+using System.IO;
 using System.Reflection;
 using HarmonyLib;
+using Steamworks;
 using Verse;
+using Verse.Steam;
 
 namespace Collections;
 
 internal static class DuplicateCollectionManager
 {
+    private const ulong WorkshopId = 3493025708;
+
     internal static void Disable()
     {
+        if (WorkshopItems.GetItem(new PublishedFileId_t(WorkshopId)) is not WorkshopItem_Mod { Directory: { } directory })
+            return;
+
+        var root = Path.TrimEndingDirectorySeparator(directory.FullName);
         foreach (var pack in LoadedModManager.RunningModsListForReading)
         {
-            // 12 hours after my screenshot is extremely sus
-            if (!string.Equals(pack.PackageIdPlayerFacing, "ferny.themingformodpack", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(Path.TrimEndingDirectorySeparator(pack.RootDir), root, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             foreach (var assembly in pack.assemblies.loadedAssemblies)
